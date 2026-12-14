@@ -16,7 +16,7 @@ an infinite list.
 | `amount` | number | no | 0.8 of the container's height (or width) | pixels, 1 to 100000 | how far |
 | `to` | string | no | | `"top"`, `"bottom"` | instead of `direction`/`amount` |
 | `target` | string | no | the page | ref or selector | a scrollable container to scroll, or any other element to bring into view |
-| `trusted` | boolean | no | `false` | | real mouse-wheel input through the CDP lane (sites that listen to wheel events; lazy loading in background tabs) |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"cdp"` sends real mouse-wheel input through the CDP lane (wheel listeners; lazy loading in background tabs) |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to be actionable (`actions.md`) |
 | `wait` | object | no | none | one `wait_for` condition plus `timeout` | wait for it after the action settles (`actions.md`) |
 | `tab` | integer | no | current tab | owned tab | which tab |
@@ -33,7 +33,7 @@ an infinite list.
    then the page height is watched for up to 1.5 s, since loaders answer late (Facebook).
 5. Settle (`settle.md`, which also catches content added by loaders), then measure.
 6. In a background tab in the DOM lane, when the scroll reached the end and nothing was added,
-   the result's `hint` says lazy loading needs `trusted: true` (background tabs do not render, so
+   the result's `hint` says lazy loading needs `lane: "cdp"` (background tabs do not render, so
    IntersectionObserver loaders do not run: spike).
 
 ## Result
@@ -57,7 +57,7 @@ an infinite list.
 ```text
 Scroll the page or a container (target), by direction and amount, or to: top | bottom; or bring
 target into view. Reports whether the end was reached and whether more content loaded.
-trusted: true uses real wheel input, needed for lazy loading in background tabs.
+lane: "cdp" uses real wheel input, needed for lazy loading in background tabs.
 ```
 
 ## Tests
@@ -68,10 +68,10 @@ trusted: true uses real wheel input, needed for lazy loading in background tabs.
 | SCR-E02 | live | scrollable div by ref | div scrolls, page does not |
 | SCR-E03 | live | infinite list, foreground, DOM lane | `contentGrew: true` |
 | SCR-E04 | live | infinite list, background, DOM lane | `contentGrew: false`, `hint` set |
-| SCR-E05 | live | infinite list, background, `trusted` | `contentGrew: true` |
+| SCR-E05 | live | infinite list, background, `lane: "cdp"` | `contentGrew: true` |
 | SCR-E06 | live | element below the fold, no direction | scrolled into view |
-| MO-017..MO-020, MO-022, MO-023 | live | Playwright wheel cases as `scroll` with `trusted` (the wheel point is the target's visible centre, not a mouse position the test chose) | CDP lane |
+| MO-017..MO-020, MO-022, MO-023 | live | Playwright wheel cases as `scroll` with `lane: "cdp"` (the wheel point is the target's visible centre, not a mouse position the test chose) | CDP lane |
 | SCR-S02 | site | Facebook feed, background, DOM lane, 3000 px | informational: offsets, `contentGrew`, `hint` |
-| SCR-S01 | site | Facebook feed, background, `trusted` | `contentGrew` and the page more than 1000 px taller (Facebook keeps only a window of posts in the DOM and numbers none, so counting posts is no measure) |
+| SCR-S01 | site | Facebook feed, background, `lane: "cdp"` | `contentGrew` and the page more than 1000 px taller (Facebook keeps only a window of posts in the DOM and numbers none, so counting posts is no measure) |
 
 Not adopted: MO-021 (a modifier held during the wheel: `scroll` has no modifiers).

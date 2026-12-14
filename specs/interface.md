@@ -9,7 +9,8 @@ One module lists every tool: name, parameter schema (JSON Schema, from which val
 `inputSchema`, CLI flags and `docs/TOOLS.md` are generated), handler, description. Nothing else
 defines a tool. Tool names are the spec file names: `status`, `tabs`, `navigate`, `snapshot`,
 `read`, `get`, `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `wait_for`,
-`take_screenshot`, `file_upload`, `handle_dialog`, `evaluate`, `run`, `network_requests`.
+`take_screenshot`, `file_upload`, `handle_dialog`, `evaluate`, `run`, `network_requests`,
+`console`, `storage`, `downloads`.
 
 Validation is strict: unknown parameters, wrong types and out-of-range values →
 `INVALID_PARAMS` listing the valid parameters. No aliases.
@@ -137,17 +138,18 @@ Left out, and why:
 - Starts the daemon if `/health` does not answer, then registers the tools from `GET /v1/tools`.
 - Generates one session id at start; sends a heartbeat every 60 s and `DELETE /v1/sessions/<id>` on exit.
 - A tool result is one text block with the JSON result. The long text of `snapshot` (its
-  `snapshot` field) and of `read` (its `text` field) leaves the JSON and follows as a second text
-  block as it is, so its quotes and line breaks are not escaped (escaped YAML costs tokens and reads
-  worse). `take_screenshot` adds an image block.
+  `snapshot` field), of `read` (its `text` field), of `evaluate` when `value` is a string
+  longer than 1,000 characters, and of `network_requests` when `request.body` is a string
+  longer than 1,000 characters leaves the JSON and follows as a second text block as it is, so its
+  quotes and line breaks are not escaped (escaped YAML/text costs tokens and reads worse).
+  `take_screenshot` adds an image block.
 - Server instructions (what the agent reads at connect): the loop in a few lines (`navigate` →
   `snapshot` → act with refs → read `outcome`), the target forms (`targets.md`), the common
-  action parameters (`actions.md`), `get` and `read`, the two lanes and `trusted`, `evaluate`
-  as the fallback, and that agents sharing the server open their own tab and pass `tab`
+  action parameters (`actions.md`), `get` and `read`, `0` = unlimited on `maxChars`/`limit`, `lane` (`"auto"`, `"dom"`, `"cdp"`), `console`, `storage`, `downloads`, `evaluate`
+  (`frame`, `init`, `action`), `run` (`context.newCDPSession(page)`), and that agents sharing the server open their own tab (`tabs({action: "new", select: false})`) and pass `tab`
   (`sessions.md`). They are budgeted with the tool descriptions; a preflight gate measures the total
-  (API-E02: under 22,500 characters; raised from 20,200 on 2026-11-14 for `get` and the common
-  action parameters, whose locator list lives once in the instructions instead of in every
-  `target`).
+  (API-E02: under 26,000 characters; raised from 22,500 on 2026-12-14 for the upgraded `evaluate`,
+  `network_requests`, and new `console`/`storage`/`downloads` tools with full shared parameter descriptions preserved).
 
 ## Clients
 
@@ -199,20 +201,27 @@ count (`settle.md`) and ref numbering across documents (`targets.md`). With an e
 protocol 1, settle would end without waiting and refs could repeat, so it gets
 `EXTENSION_OUTDATED` and the reload hint.
 
+Protocol 3 (2026-12-14) adds transparent >16 MB IPC chunking on `eval.user`, `cookies.*` and
+`downloads.*` wire methods, `requestBody` capture on `net.request`, and a 256 MB loopback
+HTTP/WebSocket payload ceiling on `127.0.0.1`.
+
 Methods (the extension's whole surface):
 
 | Group | Methods |
 | --- | --- |
 | tabs | `tabs.list`, `tabs.create`, `tabs.update`, `tabs.close`, `tabs.activate`, `tabs.goBack`, `tabs.goForward`, `tabs.reload` |
-| DOM lane | `dom.inject`, `dom.call` (`{tabId, frameId?, op, args}`), `dom.capture` (visible tab, optional crop) |
-| evaluate | `eval.user` (`chrome.userScripts.execute`, MAIN world) |
+| DOM lane | `dom.inject`, `dom.call` (`{tabId, frameId?, op, args}`), `dom.frames`, `dom.capture` (visible tab, optional crop) |
+| evaluate | `eval.user` (`chrome.userScripts.execute` MAIN world, transparent >16 MB chunking) |
+| cookies | `cookies.getAll`, `cookies.set`, `cookies.remove` |
+| downloads | `downloads.list`, `downloads.cancel` |
 | CDP | `debugger.attach`, `debugger.detach`, `debugger.send`, `debugger.list` |
 | diagnostics | `diag.read` (the in-memory diagnostics ring) |
 
 Events: `debugger.event`, `debugger.detached`, `tabs.created`, `tabs.removed`, `tabs.updated`,
 `nav.beforeNavigate`, `nav.committed`, `nav.domContentLoaded`, `nav.completed`,
 `nav.historyStateUpdated`, `nav.createdTarget` (a tab opened by a page, with its source tab even
-for `noopener` links), `nav.error`, `net.request` (from `webRequest`, the watched tabs), `diag` (internal errors that
+for `noopener` links), `nav.error`, `net.request` (from `webRequest`, the watched tabs),
+`downloads.created`, `downloads.changed`, `diag` (internal errors that
 the extension caught).
 
 Rules: the extension never logs errors to the console (`architecture.md`); it probes `GET /health`
@@ -242,7 +251,7 @@ agents use the tools (`architecture.md` reuse policy, and the probe runs).
 | API-U06 | unit | `extension path` twice, with a stray file in the folder before the second run | prints `$BROWSERCTL_HOME/extension`, which holds `manifest.json` and `generated/pw-injected.js`; the second run leaves no stray file |
 | API-U05 | unit | CLI: `--doubleClick` with a bad `--button`, `--session other` without a tab, `daemon status` | `INVALID_PARAMS` exit 1, `NO_TAB` exit 1, exit 0 |
 | API-U07 | unit | `get` on the current tab; `tabs list` | the `get` result carries `tab`; the `tabs` result keeps its own shape |
-| API-U08 | unit | MCP content of a `snapshot`, a `read`, a `click` result | two text blocks with the text unescaped for the first two, one JSON block for `click` |
+| API-U08 | unit | MCP content of a `snapshot`, a `read`, a long `evaluate` string (>1000 chars), a short `evaluate` string, and a `click` result | two text blocks with the text unescaped for `snapshot`, `read`, and long `evaluate`; one JSON block for short `evaluate` and `click` |
 | API-U09 | unit | the client against a server that drops the connection after reading a call; against a closed port with `BROWSERCTL_AUTO_START=manual` | an error saying the call may have run, the server saw the call once; the daemon-not-running error |
 | API-U10 | unit | a session opens a tab, opens a second, releases the first | `watch` after each change with the owned tabs of that browser |
 | API-U11 | unit | HTTP requests to `POST /v1/tools/tabs`, `GET /v1/tools`, `POST /v1/sessions/<id>/heartbeat`, `DELETE /v1/sessions/<id>`, an unknown path, and `/health`: with no `Origin`; with `Origin` `http://evil.example`, `null`, an empty value, `chrome-extension://x`; with `Host` `evil.example:<port>`, `LOCALHOST:<port>`, `localhost.:<port>`, `127.0.0.1` (no port), `127.0.0.1:<port + 1>` | no `Origin` with `127.0.0.1:<port>` or `LOCALHOST:<port>`: answered as before; every `Origin` on a non-`/health` path, the unknown path included, and every other `Host`: 403 `REQUEST_REFUSED` with the message naming the header and the hint, no session created, no call log line; `/health` with any `Origin`: 200, with `Access-Control-Allow-Origin` equal to the `Origin` only for `chrome-extension://`; no other answer has the header |

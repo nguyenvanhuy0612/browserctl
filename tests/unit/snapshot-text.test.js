@@ -252,3 +252,14 @@ test("SNAP-U20 outline keeps regions holding a modal or an iframe; fold lines do
   const list = compact(`- list [ref=e50]:\n${items}`, 2000).text;
   assert.ok(list.length < 4000, `${list.length} chars kept for a 2000-char budget`);
 });
+
+test("SNAP-U21 maxChars: 0 and maxText: 0 disable prose folding, outline collapse, and cutting", () => {
+  const paragraphs = Array.from({ length: 30 }, (_, i) => `  - paragraph [ref=e${i + 10}]: ${"alpha ".repeat(150)}p${i}`).join("\n");
+  const src = `- main [ref=e1]:\n${paragraphs}`;
+  const out = fit(src, { maxChars: 0, maxText: 0 });
+  assert.equal(out.textFolded, 0);
+  assert.equal(out.collapsed, 0);
+  assert.equal(out.cutChars, 0);
+  assert.ok(out.text.includes("p0") && out.text.includes("p29"));
+  assert.ok(out.text.length > 25_000);
+});

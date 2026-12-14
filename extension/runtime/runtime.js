@@ -1133,7 +1133,7 @@
   /** @param {Element} element @param {string} what @param {string | undefined} name @param {number} maxChars */
   function readOne(element, what, name, maxChars) {
     /** @param {string} text */
-    const capped = (text) => (text.length > maxChars ? { value: text.slice(0, maxChars), cut: text.length - maxChars } : { value: text, cut: 0 });
+    const capped = (text) => (maxChars > 0 && text.length > maxChars ? { value: text.slice(0, maxChars), cut: text.length - maxChars } : { value: text, cut: 0 });
     const injected = state.injected;
     if (what === "text") {
       const rendered = isVisible(element) ? /** @type {HTMLElement} */ (element).innerText : null;
@@ -1211,7 +1211,7 @@
     }
     return {
       count: elements.length,
-      items: elements.slice(0, 100).map((e) => ({ resolved: describe(e), ...readOne(e, what, name, maxChars) })),
+      items: elements.map((e) => ({ resolved: describe(e), ...readOne(e, what, name, maxChars) })),
     };
   }
 
@@ -1255,10 +1255,43 @@
     };
   }
 
-  /** @param {{alert: string, confirm: string, prompt: string, promptText?: string, scope?: string}} policy */
+  /** @param {{alert: string, confirm: string, prompt: string, promptText?: string, scope?: string} | null} policy */
   function armDialogs(policy) {
-    document.documentElement.dataset.bctlDialogPolicy = JSON.stringify(policy);
-    return { armed: true };
+    if (policy) document.documentElement.dataset.bctlDialogPolicy = JSON.stringify(policy);
+    else delete document.documentElement.dataset.bctlDialogPolicy;
+    return { armed: Boolean(policy) };
+  }
+
+  /** @param {{op: "read" | "clear", since?: number}} cmd */
+  function consoleBridge(cmd) {
+    const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    /** @type {any} */
+    let reply = null;
+    const onRes = (/** @type {Event} */ ev) => {
+      try {
+        reply = JSON.parse(String(/** @type {CustomEvent} */ (ev).detail ?? "null"));
+      } catch {
+        reply = null;
+      }
+    };
+    window.addEventListener(`__bctl_console_res_${token}`, onRes, { once: true });
+    try {
+      window.dispatchEvent(new CustomEvent("__bctl_console_cmd", { detail: JSON.stringify({ ...cmd, token }) }));
+    } finally {
+      window.removeEventListener(`__bctl_console_res_${token}`, onRes);
+    }
+    return reply;
+  }
+
+  /** @param {{since?: number}} params */
+  function consoleLog({ since = 0 }) {
+    const reply = consoleBridge({ op: "read", since });
+    return { messages: Array.isArray(reply?.messages) ? reply.messages : [] };
+  }
+
+  function consoleClear() {
+    consoleBridge({ op: "clear" });
+    return { cleared: true };
   }
 
   /** @param {{since?: number}} params */
@@ -1278,7 +1311,7 @@
     return { length: history.length };
   }
 
-  /** @type {Record<string, (params: any) => object>} */
+  /** @type {Record<string, (params: any) => object | Promise<object>>} */
   const ops = {
     historyGo,
     info,
@@ -1304,6 +1337,8 @@
     unmark,
     box,
     armDialogs,
+    consoleLog,
+    consoleClear,
     dialogLog,
     resolve: (/** @type {{target: string}} */ { target }) => ({ resolved: describe(resolve(target)) }),
   };
@@ -1324,7 +1359,17 @@
       if (!fn) answer = { ok: false, code: "UNKNOWN_OP", message: op };
       else {
         try {
-          answer = { ok: true, ...fn(args?.[0] ?? {}) };
+          const out = fn(args?.[0] ?? {});
+          if (out && typeof (/** @type {any} */ (out).then) === "function") {
+            return /** @type {Promise<any>} */ (out).then(
+              (v) => ({ ok: true, ...v, refHigh: g.__bctlRefCounter.get() }),
+              (error) => {
+                const e = /** @type {any} */ (error);
+                return { ok: false, code: e.code ?? "RUNTIME_ERROR", message: String(e.message ?? e).slice(0, 500), ...(e.extra ?? {}), refHigh: g.__bctlRefCounter.get() };
+              },
+            );
+          }
+          answer = { ok: true, ...out };
         } catch (error) {
           const e = /** @type {any} */ (error);
           answer = { ok: false, code: e.code ?? "RUNTIME_ERROR", message: String(e.message ?? e).slice(0, 500), ...(e.extra ?? {}) };

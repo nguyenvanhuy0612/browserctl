@@ -36,9 +36,9 @@ code is added here before any code returns it.
 | `FILE_NOT_FOUND` | an upload path does not exist or cannot be read |
 | `BODY_UNAVAILABLE` | the response body was not captured (`captureBodies` was off) |
 | `EVAL_ERROR` | code passed to `evaluate` or `run` threw; the message has the page's error |
-| `USER_SCRIPTS_OFF` | `evaluate` without the debugger needs "Allow User Scripts"; the hint offers `trusted: true` |
-| `DEBUGGER_CANCELED` | the user pressed Cancel on the debugging bar |
-| `DEBUGGER_BUSY` | another debugger (DevTools) holds the tab |
+| `USER_SCRIPTS_OFF` | `evaluate` with `lane: "dom"` needs "Allow User Scripts"; the hint offers `lane: "cdp"` (or default `"auto"`) |
+| `DEBUGGER_CANCELED` | the user pressed Cancel on the debugging bar; the hint offers `lane: "dom"` or `status({allowDebugger: true})` |
+| `DEBUGGER_BUSY` | another debugger (DevTools) holds the tab; the hint offers `lane: "dom"` |
 | `TIMEOUT` | the call's overall time limit passed; when the page itself did not answer a DOM-lane request, the hint says a dialog only the user can answer or a script that never yields blocks it (`dom-lane.md`) |
 | `REQUEST_REFUSED` | HTTP 403: the request's `Host` or `Origin` failed the daemon's checks, so a web page or a rebound host name sent it (`interface.md`, who may call the daemon); the hint says to call `http://127.0.0.1:<port>` from a local process without an `Origin` header |
 | `INTERNAL_ERROR` | a fault in browserctl itself; the message has the cause, the call log has the details |

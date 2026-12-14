@@ -12,7 +12,7 @@ Move the pointer over an element to open a menu or show a tooltip.
 | Name | Type | Required | Default | Allowed values / constraints | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `target` | string | yes | | ref or selector | the element |
-| `trusted` | boolean | no | `false` | | real pointer movement through the CDP lane |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"cdp"` sends real pointer movement through the CDP lane |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to be actionable (`actions.md`) |
 | `scroll` | string | no | `"auto"` | `"auto"`, `"center"`, `"none"` | scrolling before the action (`actions.md`) |
 | `wait` | object | no | none | one `wait_for` condition plus `timeout` | wait for it after the action settles (`actions.md`) |
@@ -28,7 +28,7 @@ Move the pointer over an element to open a menu or show a tooltip.
 3. CDP lane: Playwright `locator.hover()`, with focus emulation for background tabs. The pointer
    stays there until the next pointer action in the tab.
 4. Settle. In the DOM lane, when nothing changed, the result's `hint` says that menus opened by
-   CSS `:hover` need `trusted: true`.
+   CSS `:hover` need `lane: "cdp"`.
 
 ## Result
 
@@ -50,7 +50,7 @@ Move the pointer over an element to open a menu or show a tooltip.
 
 ```text
 Hover over an element to open its menu or tooltip. Menus that open only through CSS :hover need
-trusted: true (real pointer; shows Chrome's debugging bar).
+lane: "cdp" (real pointer; shows Chrome's debugging bar).
 ```
 
 ## Tests
@@ -59,6 +59,6 @@ trusted: true (real pointer; shows Chrome's debugging bar).
 | --- | --- | --- | --- |
 | HOV-E01 | live | menu opened by a `mouseenter` handler, DOM lane, background tab | opens, no debugger |
 | HOV-E02 | live | menu opened by CSS `:hover`, DOM lane | stays closed, `hint` set |
-| HOV-E03 | live | the same with `trusted` | opens |
+| HOV-E03 | live | the same with `lane: "cdp"` | opens |
 | HOV-E04 | live | tooltip on a disabled button | shown |
 | HOV-S01 | site | Facebook: hover a nav icon | tooltip text appears in the next snapshot |

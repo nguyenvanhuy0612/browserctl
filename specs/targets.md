@@ -91,7 +91,7 @@ the action waits (a select swapped on hydration, Playwright SO-033) is found aga
 | TGT-U01 | unit | `e5`, `f12e3` | refs |
 | TGT-U02 | unit | `text=e5`, `#e5`, `e5x`, `button` | selectors |
 | TGT-U03 | unit | `name=`, `label=`, `label="x"`, `placeholder=`, `testid=`, `alt=`, `title=`, the same inside a `>>` chain with and without spaces, a quoted value containing ` >> `, a value with quotes, `css=`/`xpath=`/`id=` untouched | the Playwright selector each becomes |
-| TGT-E08 | live | locators fixture: one element per form above, in the DOM lane and with `trusted: true` | each resolves to the expected element (`get`), `click` lands |
+| TGT-E08 | live | locators fixture: one element per form above, in the DOM lane and with `lane: "cdp"` | each resolves to the expected element (`get`), `click` lands |
 | TGT-E01 | live | snapshot twice, same element | same ref |
 | TGT-E02 | live | ref after navigation | `REF_NOT_FOUND` |
 | TGT-E03 | live | ref whose element was removed and replaced by an identical one | `REF_NOT_FOUND`, not the new element |
@@ -99,7 +99,7 @@ the action waits (a select swapped on hydration, Playwright SO-033) is found aga
 | TGT-E07 | live | full snapshot, then a partial snapshot (`target`), then a ref from the first | still resolves |
 | TGT-U04 | unit | a child frame's snapshot and its parent's iframe line; an iframe whose frame was not read | nested under the iframe line, one level deeper; `[not read]` after the unread one's ref |
 | TGT-E04 | live | same-origin and cross-origin iframe | frame refs resolve; snapshot nests both |
-| TGT-E05 | live | ref and frame ref acted on with `trusted: true` | CDP lane hits the same element; marker attribute removed |
+| TGT-E05 | live | ref and frame ref acted on with `lane: "cdp"` | CDP lane hits the same element; marker attribute removed |
 | TGT-E06 | live | `role=button` matching 3 buttons | `AMBIGUOUS_TARGET` listing 3 |
 | SE-002, SE-003, SE-022, SE-028, SE-037, SE-038, SE-041, SE-050, SE-059, SE-060, SE-071, SE-077, SE-084, SE-087..SE-089, SE-135, SE-136, SE-139, SE-143, SE-144 | live | Playwright selector cases, one or more per engine and per locator form of this spec (css with shadow roots, text, role, `testid=`, `label=`, `placeholder=`, `alt=`, `title=`, `visible=`, `nth=`, XPath), read with `get` and `all` | same matches through the extension |
 

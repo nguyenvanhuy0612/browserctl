@@ -87,13 +87,13 @@ async function waitForLoad(observer, timeoutMs, wantsBlank = false) {
  * @param {string | undefined} url
  * @param {string | undefined} alias
  */
-async function openTab(daemon, session, url, alias) {
+async function openTab(daemon, session, url, alias, select = true) {
   const browser = alias ? daemon.browsers.pick(alias) : session.current ? daemon.browserOf(session.current) : daemon.browsers.pick();
   const link = /** @type {any} */ (browser.link);
   const created = await link.request("tabs.create", { url: "about:blank" });
   const ref = { instanceId: browser.instanceId, tabId: created.tabId };
   daemon.sessions.own(session, browser.instanceId, created.tabId, "owned");
-  daemon.sessions.setCurrent(session, ref);
+  if (select || !session.current) daemon.sessions.setCurrent(session, ref);
   let settled = true;
   if (url) {
     const observer = daemon.observe(ref);
@@ -144,10 +144,10 @@ export const tabs = {
       action: { type: "string", enum: ["list", "new", "select", "close", "adopt", "release"] },
       tab,
       url: { type: "string", minLength: 1, description: "For new: the page to open." },
+      select: { type: "boolean", default: true, description: "For new: make the opened tab current." },
       focus: { type: "boolean", default: false, description: "For select: bring the tab and its window to the front." },
       force: { type: "boolean", default: false, description: "For adopt: take a tab another session holds." },
       browser: { type: "string", minLength: 1, description: "Browser alias from status, when several are connected." },
-      all: { type: "boolean", default: false, description: "For list: every tab, not only yours." },
     },
     required: ["action"],
   },
@@ -164,7 +164,6 @@ export const tabs = {
         for (const t of list) {
           const owner = daemon.sessions.ownerOf(b.instanceId, t.tabId);
           const mine = owner?.sessionId === session.id;
-          if (!p.all && !mine && !t.active) continue;
           out.push({
             tab: t.tabId,
             url: t.url,
@@ -181,7 +180,7 @@ export const tabs = {
     }
 
     if (p.action === "new") {
-      const { ref } = await openTab(daemon, session, p.url, p.browser);
+      const { ref } = await openTab(daemon, session, p.url, p.browser, p.select);
       return { tab: await describeTab(daemon, ref), current: current() };
     }
 
@@ -213,6 +212,7 @@ export const tabs = {
     if (p.action === "close") {
       const described = await describeTab(daemon, ref).catch(() => ({ tab: ref.tabId }));
       await daemon.cdp?.detach(ref).catch(() => {});
+      daemon.forgetTabState(ref);
       daemon.sessions.release(ref.instanceId, ref.tabId);
       await link.request("tabs.close", { tabId: ref.tabId });
       return { tab: described, current: current() };
@@ -220,6 +220,7 @@ export const tabs = {
     // release
     const described = await describeTab(daemon, ref);
     await daemon.cdp?.detach(ref).catch(() => {});
+    daemon.forgetTabState(ref);
     daemon.sessions.release(ref.instanceId, ref.tabId);
     await daemon.linkOf(ref).request("dom.call", { tabId: ref.tabId, allFrames: true, op: "armDialogs", args: [null] }).catch(() => {});
     return { tab: described, current: current() };
@@ -251,6 +252,7 @@ export const navigate = {
     const ref = opens ? (await openTab(daemon, session, undefined, undefined)).ref : await daemon.tab(session, p.tab);
     const link = daemon.linkOf(ref);
     const before = await link.request("tabs.get", { tabId: ref.tabId });
+    const netBaseline = daemon.requestSeq.get(tabKey(ref.instanceId, ref.tabId)) ?? 0;
     const observer = daemon.observe(ref);
     let moved = true;
     try {
@@ -274,7 +276,7 @@ export const navigate = {
       throw error;
     }
     const settled = moved ? await waitForLoad(observer, 30_000, p.url !== undefined && normalizeUrl(p.url) === "about:blank") : (observer.stop(), true);
-    const w = await afterWait(daemon, ref, p.wait);
+    const w = await afterWait(daemon, ref, p.wait, { netBaseline });
     const after = await pageMeta(daemon, ref);
     return { lane: "dom", tab: ref.tabId, url: after.url, title: after.title, urlChanged: after.url !== before.url, settled, waited: w.waited, hint: w.hint };
   },

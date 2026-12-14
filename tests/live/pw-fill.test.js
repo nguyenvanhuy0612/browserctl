@@ -1,6 +1,6 @@
 // @ts-check
 // Playwright's fill cases adopted by ID (specs/tools/type.md): `type`, in the DOM lane and with
-// trusted: true. Sources: page-fill.spec.ts and page-keyboard.spec.ts in Playwright's tests/page.
+// lane: "cdp". Sources: page-fill.spec.ts and page-keyboard.spec.ts in Playwright's tests/page.
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, test } from "node:test";
 import { sleep, startHarness } from "./harness.js";
@@ -242,14 +242,14 @@ for (const lane of LANES) {
       const page = open(lane);
       await page.setContent("<textarea></textarea>");
       const text = "Hello world. I am the text that was typed!";
-      await h.ok("type", { target: "textarea", text, slowly: true, ...(lane === "cdp" && { trusted: true }) }, page.session);
+      await h.ok("type", { target: "textarea", text, slowly: true, lane }, page.session);
       assert.equal(await valueOf(page, "textarea"), text);
     });
 
     test(`KB-007 (${lane}) typing a character emits keydown, keypress, textInput, input, keyup`, async () => {
       const page = open(lane);
       await page.setContent(`<input><script>window.__events = []; for (const type of ['keydown', 'keypress', 'textInput', 'input', 'keyup']) document.querySelector('input').addEventListener(type, () => window.__events.push(type));</script>`);
-      await h.ok("type", { target: "input", text: "f", slowly: true, ...(lane === "cdp" && { trusted: true }) }, page.session);
+      await h.ok("type", { target: "input", text: "f", slowly: true, lane }, page.session);
       assert.deepEqual(await page.evaluate("window.__events"), ["keydown", "keypress", "textInput", "input", "keyup"]);
     });
   });

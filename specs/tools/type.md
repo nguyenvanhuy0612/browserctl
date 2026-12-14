@@ -16,7 +16,7 @@ optionally submit.
 | `text` | string | yes | | may be empty (clears the field) | the text |
 | `submit` | boolean | no | `false` | | press Enter afterwards (`press_key` rules) |
 | `slowly` | boolean | no | `false` | | one character at a time with key events, for fields that react per keystroke (autocomplete) |
-| `trusted` | boolean | no | `false` | | CDP lane with real keyboard input |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"cdp"` runs on the CDP lane with real keyboard input |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to be actionable (`actions.md`) |
 | `scroll` | string | no | `"auto"` | `"auto"`, `"center"`, `"none"` | scrolling before the action (`actions.md`) |
 | `wait` | object | no | none | one `wait_for` condition plus `timeout` | wait for it after the action settles (`actions.md`) |

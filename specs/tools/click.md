@@ -7,7 +7,7 @@ Depends on: `actions.md`, `architecture.md` (lanes), `targets.md`, `settle.md`, 
 ## Purpose
 
 Click one element in a tab the session owns and report what changed. Works on foreground and
-background tabs. Runs without the debugging bar unless `trusted: true`.
+background tabs. Runs in the DOM lane without the debugging bar by default (`lane: "auto"`), falling back to CDP if unscriptable; `lane: "cdp"` sends real mouse input.
 
 ## Parameters
 
@@ -17,7 +17,7 @@ background tabs. Runs without the debugging bar unless `trusted: true`.
 | `button` | string | no | `"left"` | `"left"`, `"right"`, `"middle"` | mouse button |
 | `doubleClick` | boolean | no | `false` | | double click |
 | `modifiers` | string[] | no | `[]` | each of `"Alt"`, `"Control"`, `"Meta"`, `"Shift"`, no duplicates | keys held |
-| `trusted` | boolean | no | `false` | | run in the CDP lane with real input (shows the debugging bar) |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"auto"` (DOM first, CDP fallback), `"dom"` (no debugger), or `"cdp"` (real input) |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to be actionable (`actions.md`) |
 | `scroll` | string | no | `"auto"` | `"auto"`, `"center"`, `"none"` | scrolling before the action (`actions.md`) |
 | `wait` | object | no | none | one `wait_for` condition plus `timeout` | wait for it after the action settles (`actions.md`) |
@@ -32,7 +32,7 @@ Unknown parameters are refused with `INVALID_PARAMS`, naming the valid ones.
 2. Resolve `target` (`targets.md`): `^(f\d+)?e\d+$` is a ref, valid while its element is in the
    current document (otherwise `REF_NOT_FOUND`); anything else is a Playwright selector. More than one match →
    `AMBIGUOUS_TARGET`.
-3. **DOM lane** (`trusted: false`), Playwright's injected script in the extension:
+3. **DOM lane** (`lane: "auto"` or `"dom"`), Playwright's injected script in the extension:
    1. Retarget as Playwright does for clicks: an element that is not itself a control (for
       example the text inside a button, or a node with `pointer-events: none`) acts through the
       closest enclosing `button`, link, `[role=button]` or `[role=link]` (`retarget(…,
@@ -55,8 +55,8 @@ Unknown parameters are refused with `INVALID_PARAMS`, naming the valid ones.
       down/up/click with `detail: 2` and adds `dblclick`. Modifiers set `altKey`, `ctrlKey`,
       `metaKey`, `shiftKey` on every event.
 4. In the DOM lane, when the click changed nothing (no navigation, no DOM change, no new tab),
-   the result's `hint` names `trusted: true` (popups, `isTrusted` checks).
-5. **CDP lane** (`trusted: true`): attach (focus emulation if the tab is in the background), then
+   the result's `hint` names `lane: "cdp"` (popups, `isTrusted` checks).
+5. **CDP lane** (`lane: "cdp"`, or `"auto"` fallback on `PAGE_UNSCRIPTABLE`): attach (focus emulation if the tab is in the background), then
    Playwright `locator.click({ button, clickCount, modifiers, timeout: 5000 })`.
 6. A JavaScript dialog opened by the click is answered by the tab's dialog policy
    (`tools/handle_dialog.md`; default dismisses `confirm`) and reported with the answer given.
@@ -105,20 +105,17 @@ Unknown parameters are refused with `INVALID_PARAMS`, naming the valid ones.
 | `TARGET_DISABLED` | still disabled after 5 s | `The element is disabled. Fill the required fields or wait.` |
 | `TARGET_HIDDEN` | still invisible after 5 s | `The element is not visible. Open its menu or section first.` |
 | `TAB_CLOSED` | the tab closed during the call | `The tab is gone. Check tabs({action: "list"}).` |
-| `DEBUGGER_CANCELED` | `trusted: true` after the user pressed Cancel on the bar | `The user stopped debugging in this browser. Retry without trusted, or ask the user and call status({allowDebugger: true}).` |
-| `DEBUGGER_BUSY` | `trusted: true` while DevTools or another debugger holds the tab | `Another debugger is attached to this tab. Close DevTools there, or retry without trusted.` |
+| `DEBUGGER_CANCELED` | `lane: "cdp"` after the user pressed Cancel on the bar | `The user stopped debugging in this browser. Retry with lane: "dom", or ask the user and call status({allowDebugger: true}).` |
+| `DEBUGGER_BUSY` | `lane: "cdp"` while DevTools or another debugger holds the tab | `Another debugger (DevTools) is attached to this tab. Close it there, or retry with lane: "dom".` |
 | `INVALID_TARGET` | the selector does not parse | `Selector syntax error at <pos>. Use a ref from snapshot.` |
 | `PAGE_UNSCRIPTABLE` | `chrome://`, Web Store, PDF viewer, error page | `Extensions cannot act on this page. Navigate elsewhere.` |
 | `TARGET_OUTSIDE_VIEWPORT` | `scroll: "none"` and the target's centre is outside the viewport | `The element is outside the viewport. Use scroll: "auto" or scroll it into view.` |
-| `INVALID_PARAMS` | unknown or invalid parameter | `Valid parameters: target, button, doubleClick, modifiers, timeout, scroll, wait, trusted, tab.` |
+| `INVALID_PARAMS` | unknown or invalid parameter | `Valid parameters: target, button, doubleClick, modifiers, timeout, scroll, wait, lane, tab.` |
 
 ## Tool description (what the agent reads)
 
 ```text
-Click an element. target: a ref from snapshot (e5) or a Playwright selector
-(text=Save, role=button[name="Save"], #id). Works in background tabs. trusted: true sends real
-mouse input for sites that ignore synthetic clicks (shows Chrome's debugging bar). Returns the
-element hit and what changed (url, new tabs, dialog, DOM).
+Click an element (target: ref or locator). Works in background tabs. lane: "cdp" sends real mouse input for sites that ignore synthetic clicks or open window.open popups. Returns the element hit and what changed (url, new tabs, dialogs, DOM).
 ```
 
 ## Tests
@@ -139,11 +136,11 @@ the lane column says otherwise. Fixture pages come from Playwright's `tests/asse
 | CLICK-E04 | live | both | `target=_blank` link, also while another session's tab is the window's active tab | `newTabs` has one tab owned by the clicking session; the active tab is the one that was active before |
 | CLICK-E05 | live | both | button calling `confirm()`; button calling `alert` then `confirm` | one, then two entries in `outcome.dialogs`; `confirm` answered false by default |
 | CLICK-E11 | live | dom | covered, disabled, ambiguous, unknown ref, malformed selector | `TARGET_COVERED` naming the cover, `TARGET_DISABLED`, `AMBIGUOUS_TARGET` with candidates, `REF_NOT_FOUND`, `INVALID_TARGET` |
-| CLICK-E10 | live | both | button calling `window.open` | DOM lane: no new tab, result hint names `trusted: true`; CDP lane: `newTabs` has the popup |
+| CLICK-E10 | live | both | button calling `window.open` | DOM lane: no new tab, result hint names `lane: "cdp"`; CDP lane: `newTabs` has the popup |
 | CLICK-E06 | live | cdp | idle detach, then a ref from before it | re-attaches once, click lands |
 | CLICK-E07 | live | both | ref from before a navigation | `REF_NOT_FOUND` |
 | CLICK-E08 | live | both | DOM changes forever (ticker) | returns after 3 s, `settled: false` |
-| CLICK-E09 | live | dom | handler that rejects `isTrusted: false` | no effect in DOM lane; works with `trusted: true` |
+| CLICK-E09 | live | dom | handler that rejects `isTrusted: false` | no effect in DOM lane; works with `lane: "cdp"` |
 | CL-001, CL-004, CL-006, CL-023, CL-071, CL-072, CL-073 | live | both | button, svg, span with inline child, wrapped link, climb to `[role=button]` / anchor / `[role=link]` | click lands |
 | CL-007..CL-012 | live | both | 1x1 divs, aligned and unaligned | hit test passes |
 | CL-017, CL-026, CL-058, CL-099 | live | both | offscreen element, smooth scroll, span | scrolled into view, clicked |

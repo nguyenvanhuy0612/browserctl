@@ -11,7 +11,8 @@ them out gives the behaviour the tools had before.
 | --- | --- | --- | --- | --- | --- |
 | `timeout` | number (seconds) | 5 | 0 to 60 | `click`, `hover`, `type`, `fill_form`, `press_key` (with `target`), `scroll` (with `target`), `file_upload`, `get` | how long to wait for the target to exist and be actionable (visible, enabled, not covered, editable). 0 tries once |
 | `scroll` | string | `"auto"` | `"auto"`, `"center"`, `"none"` | `click`, `hover`, `type`, `fill_form` | `auto`: scroll the target into view only when its centre is outside the viewport; `center`: always scroll it to the middle first; `none`: never scroll, and fail with `TARGET_OUTSIDE_VIEWPORT` when it is outside |
-| `wait` | object | none | one condition of `wait_for` (`text`, `textGone`, `target` + `state`, `url`, `time`) plus its `timeout` (seconds, default 10), with `wait_for`'s constraints (non-empty strings) | `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`, `navigate` | after the action has settled (`settle.md`), wait for the condition, so act-then-wait is one call |
+| `wait` | object | none | one condition of `wait_for` (`text`, `textGone`, `target` + `state`, `url`, `network` as URL string/regex or `{url?, method?, status?}`, `time`) plus its `timeout` (seconds, default 10) | `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`, `navigate`, `evaluate` | after the action has settled (`settle.md`), wait for the condition, so act-then-wait is one call |
+| `lane` | string | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`, `take_screenshot`, `evaluate`, `console` | `"auto"` runs in the DOM lane first and falls back to CDP when needed; `"dom"` forbids the debugger; `"cdp"` runs directly on the CDP lane |
 
 ## `wait`
 
@@ -51,6 +52,6 @@ them out gives the behaviour the tools had before.
 | ACT-E02 | live | same, with `wait: {text: "never", timeout: 0.5}` | result ok, the click happened, `waited.ok: false`, hint |
 | ACT-E03 | live | element added 3 s after a click (the click's own settle can take about 1 s, so 1 s left no margin): `timeout: 0.3` then `timeout: 5` | `TARGET_NOT_FOUND` in under 1.5 s (polling plus round trips), message names 0.3 s; then the click lands |
 | ACT-E04 | live | button below the fold: `scroll: "none"`, then `"center"` | `TARGET_OUTSIDE_VIEWPORT`; then clicked and centred |
-| ACT-E05 | live | `trusted: true` with `wait` and `scroll: "none"` on the same page; `timeout: 0` on a covered button; `file_upload` with `timeout: 0.5` on a button that opens no chooser | same outcomes in the CDP lane; both fail in under 3 s |
+| ACT-E05 | live | `lane: "cdp"` with `wait` and `scroll: "none"` on the same page; `timeout: 0` on a covered button; `file_upload` with `timeout: 0.5` on a button that opens no chooser | same outcomes in the CDP lane; both fail in under 3 s |
 | ACT-E07 | live | `fill_form` whose second field does not exist, with `timeout: 0.3` and `wait` | `failed.index: 1`, `waited: null`, returns without waiting |
 | ACT-E06 | live | `navigate` to a page that renders after a slow request, with `wait: {text: "Loaded content"}` | `waited.ok` |

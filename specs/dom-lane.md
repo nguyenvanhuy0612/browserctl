@@ -44,7 +44,7 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 | `snapshot({depth?, root?})` | aria snapshot, `mode: "ai"`, with the facts of `tools/snapshot.md` |
 | `read({target?, main?, links?})` | the text of `tools/read.md` |
 | `resolve(target)` | ref or selector to one element, strict; its description |
-| `get(target, what, name?, all?)` | `tools/get.md` |
+| `get(target, what, name?, all?, maxChars?)` | `tools/get.md` |
 | `elementState(target)` | `visible`, `hidden` or `detached`, with the element's description (`wait_for`) |
 | `findText(text)` | whether visible text is on the page, and the element holding it (`wait_for`) |
 | `click(target, {button, doubleClick, modifiers, scroll, attempt})` | actionability and the event sequence in `tools/click.md` |
@@ -61,7 +61,8 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 | `box(target)` | the element scrolled into view and its rectangle, for a DOM-lane screenshot crop |
 | `historyGo(delta)` | `history.go` for `navigate` back and forward |
 | `mark(target, {control?})` / `unmark(nonce)` | the one-time marker for the CDP lane (`targets.md`) |
-| `armDialogs(policy)` / `dialogLog(since)` | the shim channel below |
+| `armDialogs(policy)` / `dialogLog(since)` | the dialog shim channel below |
+| `consoleLog(since)` / `consoleClear()` | the console shim CustomEvent channel (`tools/console.md`) |
 
 - A call that reaches a document while it is being replaced (a navigation; Chrome: "Frame with
   ID 0 was removed", measured 2026-11-15 in Playwright CL-067: about one run in three) is repeated
@@ -70,10 +71,23 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 
 ## Evaluate
 
-- Through `chrome.userScripts.execute` in the page's MAIN world: not bound by the page's CSP
-  (spike: works on Facebook and GitHub, where `chrome.scripting` with `eval` is blocked).
-- Needs "Allow User Scripts" on the extension. When it is off: `USER_SCRIPTS_OFF`, hint offers
-  `trusted: true` (CDP lane `Runtime.evaluate`).
+- Runs through `chrome.userScripts.execute` in the page's MAIN world: not bound by the page's CSP
+  (spike: works on Facebook and GitHub, where `chrome.scripting` with `eval` is blocked). Needs
+  "Allow User Scripts" on the extension. When it is off, `lane: "auto"` falls back to the CDP lane,
+  and `lane: "dom"` returns `USER_SCRIPTS_OFF`.
+- Transparent IPC chunking: when a serialized result in the page exceeds 16 MB, the wrapper stages
+  it in `globalThis.__bctlChunks[id]` (with a 60 s self-cleaning expiry timer) and returns
+  `{ __bctlChunked: true, id, length }`; the service worker reads 16 MB slices and deletes the
+  staging entry before returning the assembled value.
+
+## Console
+
+- `console-shim.js` runs in the MAIN world at `document_start` in every frame. It passively records
+  `console.log/info/warn/error/debug` (calling the original methods unchanged), uncaught `error`
+  events (with stack traces), capture-phase resource load failures (`<script>`, `<img>`, `<link>`),
+  `unhandledrejection`, and `securitypolicyviolation` into a 500-entry closure ring buffer tagged
+  with a per-document `docId` (zero DOM mutations and zero observable side effects on unowned tabs).
+  The isolated runtime reads or clears the buffer synchronously via a `CustomEvent` channel.
 
 ## Dialogs
 
@@ -110,7 +124,7 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 
 | Limit | Consequence |
 | --- | --- |
-| events are `isTrusted: false` | sites that check it need `trusted: true` |
+| events are `isTrusted: false` | sites that check it need `lane: "cdp"` |
 | background tabs do not render | IntersectionObserver lazy load, animations and `requestAnimationFrame` work stop; scroll-to-load-more in a background tab needs the CDP lane (focus emulation) |
 | no stable-position check | needs animation frames; the CDP lane has it |
 | restricted pages | `PAGE_UNSCRIPTABLE` |

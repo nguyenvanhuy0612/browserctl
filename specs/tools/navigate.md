@@ -68,7 +68,7 @@ forward | reload. Waits for the page to load. Does not change what the user is l
 | NAV-E01 | live | no current tab | new background tab, current, loaded |
 | NAV-E02 | live | back, forward, reload; back with no history | correct URLs; `urlChanged: false` |
 | NAV-E03 | live | unreachable host, bad TLS | `NAVIGATION_FAILED` with the net error |
-| NAV-E04 | live | pages with `beforeunload` handlers (`preventDefault` with `returnValue` and a string returned from `window.onbeforeunload`; the `<body onbeforeunload>` attribute; `document.body.onbeforeunload`), each after one `trusted` click (Chrome asks only after real input) and the idle detach (the shim answers, not the debugger) | each navigates within the usual time; the handlers ran |
+| NAV-E04 | live | pages with `beforeunload` handlers (`preventDefault` with `returnValue` and a string returned from `window.onbeforeunload`; the `<body onbeforeunload>` attribute; `document.body.onbeforeunload`), each after one `lane: "cdp"` click (Chrome asks only after real input) and the idle detach (the shim answers, not the debugger) | each navigates within the usual time; the handlers ran |
 | NAV-E05 | live | hash change, `pushState` page | finishes without waiting 30 s |
 | NAV-S01 | site | Facebook home in a new background tab | `settled`, title set |
 | NA-001, NA-006, NA-014, NA-015, NA-016, NA-021, NA-023, NA-024, NA-029 | live | Playwright goto cases (cross-process, anchor, redirects, about:blank, bad URL, bad SSL from a local HTTPS server with a self-signed certificate, failed main resource) | same outcome through `chrome.tabs`; a URL without a scheme (`asdfasdf`) gets `https://`, so the bad URL fails as `NAVIGATION_FAILED` with Chrome's net error |

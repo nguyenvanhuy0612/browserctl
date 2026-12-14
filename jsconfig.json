@@ -23,6 +23,7 @@
     "src/**/*.js",
     "extension/sw/**/*.js",
     "extension/runtime/runtime.js",
+    "extension/runtime/console-shim.js",
     "extension/ui/popup.js",
     "scripts/**/*.js",
     "tests/**/*.js"

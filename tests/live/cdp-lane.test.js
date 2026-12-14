@@ -18,40 +18,40 @@ afterEach(() => h.closeTabs());
 
 const attachedTabs = () => /** @type {import("../../src/daemon/cdp/lane.js").CdpLane} */ (h.daemon.cdp).attachmentsOf(h.daemon.browsers.connected()[0].instanceId);
 
-describe("trusted actions", () => {
-  test("CLICK-E09 a handler that needs isTrusted: DOM lane hints, trusted works", async () => {
+describe("cdp actions", () => {
+  test("CLICK-E09 a handler that needs isTrusted: DOM lane hints, lane cdp works", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     const dom = await h.ok("click", { target: "#trustedonly" }, s);
-    assert.match(dom.hint ?? "", /trusted: true/);
-    const real = await h.ok("click", { target: "#trustedonly", trusted: true }, s);
+    assert.match(dom.hint ?? "", /lane: "cdp"/);
+    const real = await h.ok("click", { target: "#trustedonly", lane: "cdp" }, s);
     assert.equal(real.lane, "cdp");
     assert.equal(real.resolved.name, "Trusted only");
     assert.ok((await pageLog(h, s)).includes("trusted click"));
   });
 
-  test("CLICK-E10 trusted window.open opens a tab owned by the session", async () => {
+  test("CLICK-E10 cdp window.open opens a tab owned by the session", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    const r = await h.ok("click", { target: "#popup", trusted: true }, s);
+    const r = await h.ok("click", { target: "#popup", lane: "cdp" }, s);
     assert.equal(r.outcome.newTabs.length, 1, JSON.stringify(r.outcome));
   });
 
-  test("HOV-E03 CSS :hover menu opens with trusted", async () => {
+  test("HOV-E03 CSS :hover menu opens with lane cdp", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    await h.ok("hover", { target: "#hovermenu", trusted: true }, s);
+    await h.ok("hover", { target: "#hovermenu", lane: "cdp" }, s);
     const shown = await h.ok("evaluate", { function: "() => getComputedStyle(document.querySelector('#hovermenu .item')).display" }, s);
     assert.equal(shown.value, "block");
   });
 
-  test("RLY-E01 trusted click, type, fill_form and screenshot in a background tab; the user's tab stays", async () => {
+  test("RLY-E01 cdp click, type, fill_form and screenshot in a background tab; the user's tab stays", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     const userTab = await h.activeTab();
-    await h.ok("click", { target: "#native", trusted: true }, s);
-    assert.equal((await h.ok("type", { target: "#tracked", text: "real", trusted: true }, s)).value, "real");
-    const form = await h.ok("fill_form", { fields: [{ target: "#agree", value: true }, { target: "#color", value: "Green" }], trusted: true }, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
+    assert.equal((await h.ok("type", { target: "#tracked", text: "real", lane: "cdp" }, s)).value, "real");
+    const form = await h.ok("fill_form", { fields: [{ target: "#agree", value: true }, { target: "#color", value: "Green" }], lane: "cdp" }, s);
     assert.equal(form.failed, null);
     assert.equal((await h.ok("take_screenshot", {}, s)).lane, "cdp");
     const log = await pageLog(h, s);
@@ -59,28 +59,28 @@ describe("trusted actions", () => {
     assert.equal((await h.activeTab()).tabId, userTab.tabId);
   });
 
-  test("RLY-E02 / SES-E03 idle detach, then a trusted call re-attaches", async () => {
+  test("RLY-E02 / SES-E03 idle detach, then a cdp call re-attaches", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    await h.ok("click", { target: "#native", trusted: true }, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
     assert.equal(attachedTabs().length >= 1, true);
     await sleep(4500);
     assert.equal(attachedTabs().length, 0, JSON.stringify(attachedTabs()));
-    await h.ok("click", { target: "#native", trusted: true }, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
     assert.ok((await pageLog(h, s)).filter((/** @type {string} */ l) => l === "native trusted=true").length === 2);
   });
 
-  test("RLY-E05 the first trusted click after attaching a background tab lands", async () => {
+  test("RLY-E05 the first cdp click after attaching a background tab lands", async () => {
     const s = h.newSession();
     await freshPage(h, s, "canvas.html");
-    await h.ok("click", { target: "#c", trusted: true }, s);
+    await h.ok("click", { target: "#c", lane: "cdp" }, s);
     assert.deepEqual(await pageLog(h, s), ["canvas 100,50 trusted=true"]);
   });
 
   test("RLY-E06 run sees the main world after the daemon's Playwright attached the tab", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    await h.ok("evaluate", { function: "() => 1", trusted: true }, s);
+    await h.ok("evaluate", { function: "() => 1", lane: "cdp" }, s);
     assert.equal((await h.ok("run", { code: "return await page.evaluate(() => 1 + 1);", timeout: 10 }, s)).value, 2);
   });
 });
@@ -89,7 +89,7 @@ describe("beforeunload", () => {
   /** A page that asks before unloading, touched with real input so Chrome would ask. @param {string} s */
   async function guardedPage(s, page = "unload.html") {
     await freshPage(h, s, page);
-    await h.ok("click", { target: "#touch", trusted: true }, s);
+    await h.ok("click", { target: "#touch", lane: "cdp" }, s);
   }
   const handlersRan = async (/** @type {string} */ s) => (await h.ok("evaluate", { function: "() => sessionStorage.getItem('unloadHandlers')" }, s)).value;
 
@@ -122,13 +122,13 @@ describe("beforeunload", () => {
 });
 
 describe("background rendering", () => {
-  test("SCR-E04 / SCR-E05 lazy list: DOM lane hints in a background tab, trusted loads more", async () => {
+  test("SCR-E04 / SCR-E05 lazy list: DOM lane hints in a background tab, lane cdp loads more", async () => {
     const s = h.newSession();
     await freshPage(h, s, "lazy.html");
     const dom = await h.ok("scroll", { to: "bottom" }, s);
     assert.equal(dom.contentGrew, false);
-    assert.match(dom.hint ?? "", /trusted/);
-    const real = await h.ok("scroll", { direction: "down", amount: 5000, trusted: true }, s);
+    assert.match(dom.hint ?? "", /lane: "cdp"/);
+    const real = await h.ok("scroll", { direction: "down", amount: 5000, lane: "cdp" }, s);
     assert.equal(real.lane, "cdp");
     assert.equal(real.contentGrew, true, JSON.stringify(real));
   });
@@ -177,11 +177,11 @@ describe("network and evaluate", () => {
     await h.ok("network_requests", { captureBodies: false }, s);
   });
 
-  test("EVAL-E08 evaluate with trusted through Playwright", async () => {
+  test("EVAL-E08 evaluate with lane cdp through Playwright", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    assert.equal((await h.ok("evaluate", { function: "() => document.title", trusted: true }, s)).value, "Fixture page");
-    assert.equal((await h.ok("evaluate", { function: "(el) => el.id", target: "#native", trusted: true }, s)).value, "native");
+    assert.equal((await h.ok("evaluate", { function: "() => document.title", lane: "cdp" }, s)).value, "Fixture page");
+    assert.equal((await h.ok("evaluate", { function: "(el) => el.id", target: "#native", lane: "cdp" }, s)).value, "native");
   });
 });
 
@@ -337,14 +337,14 @@ return { url: popup.url(), pages: context.pages().length };`;
 });
 
 describe("targets in the CDP lane", () => {
-  test("TGT-E05 a ref and a frame ref acted on with trusted: true; markers removed", async () => {
+  test("TGT-E05 a ref and a frame ref acted on with lane cdp; markers removed", async () => {
     const s = h.newSession();
     await freshPage(h, s, "frames.html");
     await sleep(500);
     const snap = (await h.ok("snapshot", {}, s)).snapshot;
     const childRef = /\[ref=(f\d+e\d+)\]/.exec(snap.split("\n").find((/** @type {string} */ l) => l.includes('button "Child button"')) ?? "")?.[1];
     assert.ok(childRef, snap);
-    const r = await h.ok("click", { target: childRef, trusted: true }, s);
+    const r = await h.ok("click", { target: childRef, lane: "cdp" }, s);
     assert.equal(r.lane, "cdp");
     assert.equal(r.resolved.name, "Child button");
     assert.equal((await h.ok("get", { target: childRef, what: "attribute", name: "data-bctl-target" }, s)).value, null);
@@ -352,27 +352,27 @@ describe("targets in the CDP lane", () => {
     const page = (await h.ok("snapshot", {}, s)).snapshot;
     const native = /\[ref=(e\d+)\]/.exec(page.split("\n").find((/** @type {string} */ l) => l.includes('button "Native button"')) ?? "")?.[1];
     assert.ok(native);
-    await h.ok("click", { target: native, trusted: true }, s);
+    await h.ok("click", { target: native, lane: "cdp" }, s);
     assert.ok((await pageLog(h, s)).some((/** @type {string} */ e) => e.startsWith("native")));
     assert.equal((await h.ok("evaluate", { function: "() => document.querySelectorAll('[data-bctl-target]').length" }, s)).value, 0);
   });
 });
 
-describe("common action parameters, trusted", () => {
-  test("ACT-E05 / TGT-E08 trusted: locators, wait, scroll none and center", async () => {
+describe("common action parameters, cdp", () => {
+  test("ACT-E05 / TGT-E08 cdp: locators, wait, scroll none and center", async () => {
     const s = h.newSession();
     await freshPage(h, s, "locators.html");
-    await h.ok("click", { target: "testid=submit-btn", trusted: true }, s);
-    await h.ok("click", { target: "title=Close dialog", trusted: true }, s);
-    const typed = await h.ok("type", { target: "label=Email", text: "x@y.z", trusted: true }, s);
+    await h.ok("click", { target: "testid=submit-btn", lane: "cdp" }, s);
+    await h.ok("click", { target: "title=Close dialog", lane: "cdp" }, s);
+    const typed = await h.ok("type", { target: "label=Email", text: "x@y.z", lane: "cdp" }, s);
     assert.equal(typed.value, "x@y.z");
     assert.deepEqual(await pageLog(h, s), ["submit", "close"]);
     await freshPage(h, s, "actions.html");
-    const met = await h.ok("click", { target: "#show", trusted: true, wait: { text: "Shown later" } }, s);
+    const met = await h.ok("click", { target: "#show", lane: "cdp", wait: { text: "Shown later" } }, s);
     assert.equal(met.waited.ok, true);
-    const none = await h.call("click", { target: "#far", trusted: true, scroll: "none" }, s);
+    const none = await h.call("click", { target: "#far", lane: "cdp", scroll: "none" }, s);
     assert.equal(none.error?.code, "TARGET_OUTSIDE_VIEWPORT", JSON.stringify(none));
-    await h.ok("click", { target: "#far", trusted: true, scroll: "center" }, s);
+    await h.ok("click", { target: "#far", lane: "cdp", scroll: "center" }, s);
     assert.deepEqual(await pageLog(h, s), ["far"]);
     /** @param {Promise<any>} call */
     const fast = async (call) => {
@@ -381,7 +381,7 @@ describe("common action parameters, trusted", () => {
       return { r, ms: Date.now() - started };
     };
     await freshPage(h, s, "actions.html");
-    const covered = await fast(h.call("click", { target: "#covered", trusted: true, timeout: 0 }, s));
+    const covered = await fast(h.call("click", { target: "#covered", lane: "cdp", timeout: 0 }, s));
     assert.ok(covered.ms < 3000 && covered.r.ok === false, `timeout 0: ${covered.ms} ms ${JSON.stringify(covered.r).slice(0, 200)}`);
     const upload = await fast(h.call("file_upload", { target: "#nochooser", paths: [new URL(import.meta.url).pathname], timeout: 0.5 }, s));
     assert.ok(upload.ms < 3000 && upload.r.ok === false, `upload: ${upload.ms} ms ${JSON.stringify(upload.r).slice(0, 200)}`);
@@ -398,7 +398,7 @@ describe("popup", () => {
     assert.match(idle, /Allow User Scripts\s+On/);
     // tabs of earlier tests stay attached until the harness's 3 s idle detach: wait them out
     for (let i = 0; i < 60 && (await h.ok("status", {}, s)).browsers[0].attached.length; i++) await sleep(100);
-    await h.ok("click", { target: "#native", trusted: true }, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
     assert.match(await h.popupText(), /Attached to 1 tab/);
   });
 });

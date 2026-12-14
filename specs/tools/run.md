@@ -1,6 +1,6 @@
 # `run`
 
-Status: verified (2026-11-21: one worker per session across tabs, popups, worker replaced after a reconnect)
+Status: approved (2026-12-14: unlimited return value and uncapped console output)
 Depends on: `relay.md`, `sessions.md`, `errors.md`
 
 ## Purpose
@@ -34,8 +34,8 @@ The value `code` returns is the result.
    on a tab of another browser, or the extension reconnecting (its service worker restarted),
    also ends the worker, because its connection belongs to that browser link; the next call starts
    a new one with an empty `state`.
-3. Capture `console.log` output (at most 200 lines).
-4. Serialize the return value as `evaluate` does.
+3. Capture `console.log` output (uncapped).
+4. Serialize the return value as `evaluate` does (unlimited by default, `truncated: false`).
 5. New tabs that `code` opens with `context.newPage()` join the session (inactive, not grouped).
    A tab that a page in one of the worker's tabs opens (a `target=_blank` link, `window.open`)
    joins the worker's connection with that page as its opener, so `page.waitForEvent("popup")`
@@ -68,15 +68,14 @@ The value `code` returns is the result.
 ## Tool description (what the agent reads)
 
 ```text
-Run Playwright code for anything the other tools do not cover (drag, coordinates, routes,
-cookies, emulation, loops). page, context and a persistent state object are in scope;
-return a value. Shows Chrome's debugging bar while running.
+Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.
 ```
 
 ## Tests
 
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
+| RUN-U01 | unit | return value over 1 MB, over 200 console lines, and binary/collection serialization (`Buffer`, `Uint8Array`, `Map`, `Set`, `Error` stack, shared DAG) | full value returned with `truncated: false`; all console lines and structured types preserved |
 | RUN-E01 | live | `return await page.title()` | value |
 | RUN-E02 | live | `state.n = (state.n ?? 0) + 1` twice | 1 then 2 |
 | RUN-E03 | live | `page.mouse.click(x, y)` on a canvas | handler fires |

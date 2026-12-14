@@ -14,6 +14,7 @@ function describe(tab, windows) {
     url: tab.url ?? tab.pendingUrl ?? "",
     title: tab.title ?? "",
     status: tab.status,
+    incognito: tab.incognito,
     windowFocused: window?.focused ?? false,
     windowState: window?.state ?? "normal",
   };

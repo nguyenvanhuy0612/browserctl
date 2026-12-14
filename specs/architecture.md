@@ -35,17 +35,20 @@ Scripts      ─┘               tool registry                  DOM lane runtim
 | How | Playwright's injected script (selector engines, aria snapshot with refs, actionability and hit-target checks) loaded into the extension's isolated world through `chrome.scripting` | `chrome.debugger` relayed to the daemon; `playwright-core` drives it with `connectOverCDP` |
 | Input | synthetic DOM events (`isTrusted: false`) | real input (`isTrusted: true`) |
 | Background tab | snapshot, click, fill, select, scroll, evaluate work; rendering-driven work (IntersectionObserver lazy load, animations) does not run | everything works under focus emulation |
-| Uses | `snapshot`, `read`, `click`, `hover` (script-driven menus), `type`, `fill_form`, `press_key` (synthetic), `scroll`, `wait_for`, `evaluate`, `file_upload`, dialogs, `network_requests` metadata (`webRequest`), screenshot of a rendered tab | `trusted: true` on an action, background screenshot, background lazy load, response bodies, `run` |
+| Uses | `snapshot`, `read`, `get`, `click`, `hover` (script-driven menus), `type`, `fill_form`, `press_key` (synthetic), `scroll`, `wait_for`, `evaluate`, `file_upload`, dialogs, `console` (passive shim), `storage` (`chrome.cookies` incl. `HttpOnly`/CHIPS), `downloads` (`chrome.downloads`), `network_requests` metadata + request bodies (`webRequest`), screenshot of a rendered tab | `lane: "cdp"` (real `isTrusted` input), automatic fallback from `lane: "auto"` (`USER_SCRIPTS_OFF`, closed-shadow-root `evaluate`, unscriptable pages, background screenshot, custom upload), `evaluate` `init: true`, response bodies, `run` (Playwright + raw CDP) |
 
 Lane choice rules:
 
-1. A tool runs in the DOM lane unless its spec says otherwise.
-2. An action takes `trusted: true` to run in the CDP lane: sites that check `isTrusted`, menus
-   opened by CSS `:hover`, popups opened with `window.open` (blocked without a user gesture;
-   `target=_blank` links do open, spike), clipboard, fullscreen, file pickers.
-3. Every result says which lane ran (`lane: "dom" | "cdp"`), so a banner always has a visible cause.
-4. The daemon never escalates silently. A DOM-lane failure that the CDP lane could fix returns an
-   error whose `hint` names `trusted: true` or the CDP-lane tool.
+1. Dual-lane tools (`click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`,
+   `take_screenshot`, `evaluate`, `console`) take `lane: "auto" | "dom" | "cdp"` (default `"auto"`).
+2. `"auto"` runs in the DOM lane first (no debugging bar) and automatically falls back to the CDP
+   lane when the DOM lane cannot fulfill the call (`USER_SCRIPTS_OFF`, closed-shadow-root target in
+   `evaluate`, `PAGE_UNSCRIPTABLE`, background screenshot / `fullPage`, custom file chooser or >25 MB
+   upload).
+3. `"dom"` forces the DOM lane and never attaches `chrome.debugger`. `"cdp"` forces the CDP lane:
+   sites that check `isTrusted`, menus opened by CSS `:hover`, popups opened with `window.open`,
+   lazy scroll in background tabs, or debugger-only domains.
+4. Every result says which lane ran (`lane: "dom" | "cdp"`), so a banner always has a visible cause.
 
 ## Reuse policy
 
@@ -115,15 +118,14 @@ Spike code in `temp/spike/`.
 
 ## Not covered by a tool
 
-Downloads (`chrome.downloads` can serve them later, without the debugger; until then `run`),
-PDF printing (Playwright's `page.pdf` is headless-only), performance tracing.
+Performance tracing.
 
 ## Setup requirement
 
 `evaluate` without the debugging bar needs `chrome.userScripts`, which Chrome enables only after the
 user turns on "Allow User Scripts" in the extension's details. Install instructions include it;
-`status` reports whether it is on. Without it, `evaluate` returns `USER_SCRIPTS_OFF` and the agent
-may retry with `trusted: true` (CDP lane); the daemon does not switch lanes on its own.
+`status` reports whether it is on. Without it, `evaluate` with default `lane: "auto"` automatically
+falls back to the CDP lane; `evaluate` with `lane: "dom"` returns `USER_SCRIPTS_OFF`.
 
 ## Open questions
 

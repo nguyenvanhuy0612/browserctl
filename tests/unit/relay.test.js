@@ -106,9 +106,12 @@ test("RLY-U03 after a detach the next command re-attaches and replays the journa
   await c.send("Page.enable", {}, session);
   const added = await c.send("Page.addScriptToEvaluateOnNewDocument", { source: "1" }, session);
   await c.send("Emulation.setEmulatedMedia", { media: "print" }, session);
+  assert.equal(attachments.isAttached(TAB), true);
   await attachments.softDetach(TAB);
+  assert.equal(attachments.isAttached(TAB), false);
   const before = link.commands().length;
   await c.send("Runtime.evaluate", { expression: "1" }, session);
+  assert.equal(attachments.isAttached(TAB), true);
   assert.equal(link.attaches, 2);
   assert.deepEqual(link.commands().slice(before), [
     "Emulation.setFocusEmulationEnabled",
@@ -262,4 +265,25 @@ test("RLY-U08 domain events reach only the relay that used the domain, on the ta
   const paused = (/** @type {ReturnType<typeof client>} */ c) => c.received.filter((m) => m.method === "Fetch.requestPaused").map((m) => m.params.requestId);
   assert.deepEqual(paused(a), ["main", "child"]);
   assert.deepEqual(paused(b), []);
+});
+
+test("RLY-U09 Network.emulateNetworkConditions and Page.setDownloadBehavior are replayed after detach", async () => {
+  const link = new FakeLink();
+  const { attachments, relay } = setup(link);
+  const c = client(relay);
+  const session = await attachedSession(relay, c);
+  await c.send("Network.enable", {}, session);
+  await c.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }, session);
+  await c.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: "/tmp" }, session);
+  await attachments.softDetach(TAB);
+  const before = link.commands().length;
+  await c.send("Runtime.evaluate", { expression: "1" }, session);
+  assert.equal(link.attaches, 2);
+  assert.deepEqual(link.commands().slice(before), [
+    "Emulation.setFocusEmulationEnabled",
+    "Network.enable",
+    "Network.emulateNetworkConditions",
+    "Page.setDownloadBehavior",
+    "Runtime.evaluate",
+  ]);
 });

@@ -42,10 +42,14 @@ export class Daemon {
     this.callLog = new CallLog({ home });
     /** @type {Map<string, Set<(e: TabEvent) => void>>} */
     this.observers = new Map();
+    /** @type {Map<string, Set<(e: TabEvent) => void>>} */
+    this.downloadObservers = new Map();
     /** @type {Map<string, any[]>} webRequest records per owned tab */
     this.requests = new Map();
     /** @type {Map<string, number>} */
     this.requestSeq = new Map();
+    /** @type {Map<string, {next: number, map: Map<string, number>}>} per-tab unified console seq across DOM + CDP */
+    this.consoleSeq = new Map();
     this.browsers.on("connected", (browser) => this.#onConnected(browser));
     this.browsers.on("event", (browser, name, data) => this.#onEvent(browser, name, data));
     this.sweeper = setInterval(() => this.sweep(), 60_000);
@@ -110,6 +114,11 @@ export class Daemon {
 
   /** @param {Browser} browser @param {string} name @param {any} data */
   #onEvent(browser, name, data) {
+    if (name === "downloads.created" || name === "downloads.changed") {
+      const event = { name, data, at: Date.now() };
+      for (const fn of this.downloadObservers.get(browser.instanceId) ?? []) fn(event);
+      return;
+    }
     const tabId = data?.tabId;
     if (typeof tabId !== "number") return;
     const ref = { instanceId: browser.instanceId, tabId };
@@ -129,7 +138,7 @@ export class Daemon {
     }
     if (name === "tabs.removed") {
       this.sessions.tabClosed(browser.instanceId, tabId);
-      this.requests.delete(key);
+      this.forgetTabState(ref);
     }
     const owner = this.sessions.ownerOf(browser.instanceId, tabId);
     if (!owner) return;
@@ -153,11 +162,25 @@ export class Daemon {
   #recordRequest(key, data) {
     let list = this.requests.get(key);
     if (!list) this.requests.set(key, (list = []));
-    if (data.phase === "send") {
-      const id = (this.requestSeq.get(key) ?? 0) + 1;
-      this.requestSeq.set(key, id);
-      list.push({ id, requestId: data.requestId, method: data.method, url: data.url, type: data.type, startedAt: data.at, requestHeaders: data.requestHeaders, status: null, ms: null });
-      if (list.length > 1000) list.shift();
+    if (data.phase === "before" || data.phase === "send") {
+      let entry = list.findLast((r) => r.requestId === data.requestId && r.status === null && !r.error);
+      if (!entry) {
+        const id = (this.requestSeq.get(key) ?? 0) + 1;
+        this.requestSeq.set(key, id);
+        entry = { id, requestId: data.requestId, method: data.method, url: data.url, type: data.type, startedAt: data.at, requestHeaders: {}, status: null, ms: null };
+        list.push(entry);
+        if (list.length > 1000) list.shift();
+      } else if (entry.url !== data.url) {
+        entry.redirectChain = entry.redirectChain ?? [entry.url];
+        entry.redirectChain.push(data.url);
+        entry.url = data.url;
+      }
+      if (data.method) entry.method = data.method;
+      if (data.type) entry.type = data.type;
+      if (data.frameId !== undefined) entry.frameId = data.frameId;
+      if (data.requestBody !== undefined) entry.requestBody = data.requestBody;
+      if (data.requestBodyBase64 !== undefined) entry.requestBodyBase64 = data.requestBodyBase64;
+      if (data.requestHeaders) entry.requestHeaders = data.requestHeaders;
       return;
     }
     const entry = list.findLast((r) => r.requestId === data.requestId);
@@ -185,6 +208,18 @@ export class Daemon {
     /** @type {Set<any>} */ (this.observers.get(key)).add(fn);
     return () => {
       this.observers.get(key)?.delete(fn);
+    };
+  }
+
+  /**
+   * Calls `fn` with each download event on a browser from now on; returns the function that stops it.
+   * @param {string} instanceId @param {(e: TabEvent) => void} fn
+   */
+  onDownloadEvent(instanceId, fn) {
+    if (!this.downloadObservers.has(instanceId)) this.downloadObservers.set(instanceId, new Set());
+    /** @type {Set<any>} */ (this.downloadObservers.get(instanceId)).add(fn);
+    return () => {
+      this.downloadObservers.get(instanceId)?.delete(fn);
     };
   }
 
@@ -375,6 +410,7 @@ export class Daemon {
   async act(ref, action) {
     return this.#inTurn(ref, async () => {
       const before = await this.pageState(ref);
+      const netBaseline = this.requestSeq.get(tabKey(ref.instanceId, ref.tabId)) ?? 0;
       const observer = this.observe(ref);
       let result;
       try {
@@ -384,7 +420,7 @@ export class Daemon {
         throw error;
       }
       const outcome = await this.settle(ref, before, observer);
-      return { result, outcome };
+      return { result, outcome, netBaseline };
     });
   }
 
@@ -421,12 +457,23 @@ export class Daemon {
 
   // ---------- sessions ----------
 
+  /** Clears per-tab daemon and CDP caches when a tab closes, is released, or its session ends. @param {TabRef} ref */
+  forgetTabState(ref) {
+    const key = tabKey(ref.instanceId, ref.tabId);
+    this.requests.delete(key);
+    this.requestSeq.delete(key);
+    this.consoleSeq.delete(key);
+    this.observers.delete(key);
+    this.cdp?.forgetTab?.(ref);
+  }
+
   /** @param {string} sessionId */
   async endSession(sessionId) {
     const { tabs, session } = this.sessions.end(sessionId);
     const cdp = this.cdp;
     cdp?.endSession(sessionId);
     for (const t of tabs) {
+      this.forgetTabState(t);
       const browser = this.browsers.byId(t.instanceId);
       if (!browser?.link) continue;
       if (cdp) await cdp.detach(t).catch(() => {});

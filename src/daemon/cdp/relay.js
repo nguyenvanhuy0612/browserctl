@@ -4,7 +4,7 @@
 
 // Commands whose effect lives in the debugger session and is lost on detach.
 const JOURNALED =
-  /^(?:\w+\.enable|Page\.(?:setLifecycleEventsEnabled|setInterceptFileChooserDialog|addScriptToEvaluateOnNewDocument|setBypassCSP)|Emulation\.set\w+|Network\.set\w+|Runtime\.addBinding|Target\.setAutoAttach|Fetch\.enable)$/;
+  /^(?:\w+\.enable|Page\.(?:setLifecycleEventsEnabled|setInterceptFileChooserDialog|addScriptToEvaluateOnNewDocument|setBypassCSP|setDownloadBehavior)|Emulation\.set\w+|Network\.(?:set\w+|emulateNetworkConditions)|Runtime\.addBinding|Target\.setAutoAttach|Fetch\.enable)$/;
 
 /**
  * @typedef {{id: string, tabId: number, domains: Set<string>, parentSessionId?: string, frameTree?: Promise<unknown>}} ClientSession

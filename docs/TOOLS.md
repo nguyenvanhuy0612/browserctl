@@ -20,10 +20,10 @@ Manage tabs. action: list | new | select | close | adopt | release. New tabs ope
 | `action` | `"list"`, `"new"`, `"select"`, `"close"`, `"adopt"`, `"release"` | yes |  |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 | `url` | string | no |  |  | For new: the page to open. |
+| `select` | boolean | no | `true` |  | For new: make the opened tab current. |
 | `focus` | boolean | no | `false` |  | For select: bring the tab and its window to the front. |
 | `force` | boolean | no | `false` |  | For adopt: take a tab another session holds. |
 | `browser` | string | no |  |  | Browser alias from status, when several are connected. |
-| `all` | boolean | no | `false` |  | For list: every tab, not only yours. |
 
 ## `navigate`
 
@@ -33,7 +33,7 @@ Open a URL in your current tab (opens a background tab if you have none), or act
 | --- | --- | --- | --- | --- | --- |
 | `url` | string | no |  |  | Absolute URL, or a host (https:// is added). |
 | `action` | `"back"`, `"forward"`, `"reload"` | no |  |  |  |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `snapshot`
@@ -45,8 +45,7 @@ Read the page as an accessibility tree (YAML); each element you can act on has a
 | `target` | string | no |  |  | Snapshot only this element's subtree. |
 | `depth` | integer | no |  | 1 to 50 | Cut the tree below this depth. Default: no limit. |
 | `full` | boolean | no | `false` |  | Skip compaction and text folding. |
-| `maxChars` | integer | no | `20000` | 1000 to 200000 | Size budget; long text is folded harder before anything is cut. |
-| `maxText` | integer | no | `2000` | 200 to 200000 | Characters of running text kept before it is folded. |
+| `maxChars` | integer | no | `20000` | at least 0 | Size budget (0 = unlimited); long text is folded harder before anything is cut. |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `read`
@@ -58,7 +57,7 @@ Read the page (or target) as text: headings, paragraphs, lists, full tables, lin
 | `target` | string | no |  |  | Read only this element. |
 | `main` | boolean | no | `false` |  | Only the main content (main, [role=main], or the largest article). |
 | `offset` | integer | no | `0` | at least 0 |  |
-| `maxChars` | integer | no | `20000` | 1000 to 200000 |  |
+| `maxChars` | integer | no | `20000` | at least 0 |  |
 | `links` | boolean | no | `true` |  | Write links as [text](url). |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
@@ -71,14 +70,14 @@ Read one thing about an element: what: text (default) | value | attribute | prop
 | `target` | string | yes |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
 | `what` | `"text"`, `"value"`, `"attribute"`, `"property"`, `"html"`, `"state"`, `"box"` | no | `"text"` |  |  |
 | `name` | string | no |  |  | Attribute name, or property path (dataset.id), for what: attribute \| property. |
-| `all` | boolean | no | `false` |  | Every element the selector matches (at most 100) instead of AMBIGUOUS_TARGET. |
-| `maxChars` | integer | no | `5000` | 100 to 200000 | Cut text and html values. |
+| `all` | boolean | no | `false` |  | Every element the selector matches instead of AMBIGUOUS_TARGET. |
+| `maxChars` | integer | no | `5000` | at least 0 | Cut text and html values (0 = unlimited). |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target to exist (it need not be visible). |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `click`
 
-Click an element (target: ref or locator). Works in background tabs. trusted: true sends real mouse input for sites that ignore synthetic clicks (shows Chrome's debugging bar). Returns the element hit and what changed (url, new tabs, dialogs, DOM).
+Click an element (target: ref or locator). Works in background tabs. lane: "cdp" sends real mouse input for sites that ignore synthetic clicks or open window.open popups. Returns the element hit and what changed (url, new tabs, dialogs, DOM).
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -88,21 +87,21 @@ Click an element (target: ref or locator). Works in background tabs. trusted: tr
 | `modifiers` | `"Alt"`, `"Control"`, `"Meta"`, `"Shift"`[] | no | `[]` |  |  |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
 | `scroll` | `"auto"`, `"center"`, `"none"` | no | `"auto"` |  |  |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
-| `trusted` | boolean | no | `false` |  | Real input through Chrome's debugger (shows its debugging bar). |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `hover`
 
-Hover over an element to open its menu or tooltip. Menus that open only through CSS :hover need trusted: true (real pointer; shows Chrome's debugging bar).
+Hover over an element to open its menu or tooltip. Menus that open only through CSS :hover need lane: "cdp" (real pointer; shows Chrome's debugging bar).
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `target` | string | yes |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
 | `scroll` | `"auto"`, `"center"`, `"none"` | no | `"auto"` |  |  |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
-| `trusted` | boolean | no | `false` |  | Real input through Chrome's debugger (shows its debugging bar). |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `type`
@@ -117,8 +116,8 @@ Replace the text of an input, textarea or rich-text field. target: a ref or sele
 | `slowly` | boolean | no | `false` |  |  |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
 | `scroll` | `"auto"`, `"center"`, `"none"` | no | `"auto"` |  |  |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
-| `trusted` | boolean | no | `false` |  | Real input through Chrome's debugger (shows its debugging bar). |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `fill_form`
@@ -130,26 +129,26 @@ Set several form controls at once: fields: [{target, value}]. value is a string 
 | `fields` | object[] | yes |  | 1 to 50 items |  |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
 | `scroll` | `"auto"`, `"center"`, `"none"` | no | `"auto"` |  |  |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
-| `trusted` | boolean | no | `false` |  | Real input through Chrome's debugger (shows its debugging bar). |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `press_key`
 
-Press a key or chord (Enter, Escape, Tab, ArrowDown, Control+A) on target or on the focused element. Enter submits forms, Tab moves focus. trusted: true for keys a site handles only from real keyboards.
+Press a key or chord (Enter, Escape, Tab, ArrowDown, Control+A) on target or on the focused element. Enter submits forms, Tab moves focus. lane: "cdp" for keys a site handles only from real keyboards.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `key` | string | yes |  |  |  |
 | `target` | string | no |  |  | Optional: element to press on; default the focused one. |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
-| `trusted` | boolean | no | `false` |  | Real input through Chrome's debugger (shows its debugging bar). |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `scroll`
 
-Scroll the page or a container (target), by direction and amount, or to: top | bottom; or bring target into view. Reports whether the end was reached and whether more content loaded. trusted: true uses real wheel input, needed for lazy loading in background tabs.
+Scroll the page or a container (target), by direction and amount, or to: top | bottom; or bring target into view. Reports whether the end was reached and whether more content loaded. lane: "cdp" uses real wheel input, needed for lazy loading in background tabs.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -158,13 +157,13 @@ Scroll the page or a container (target), by direction and amount, or to: top | b
 | `to` | `"top"`, `"bottom"` | no |  |  |  |
 | `target` | string | no |  |  | A scrollable container, or an element to bring into view. |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
-| `trusted` | boolean | no | `false` |  | Real input through Chrome's debugger (shows its debugging bar). |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `wait_for`
 
-Wait for text to appear (text) or disappear (textGone), for target to become visible / hidden / attached / detached, for the URL to match (url), or for time seconds. timeout defaults to 10 s.
+Wait for text to appear (text) or disappear (textGone), for target to become visible / hidden / attached / detached, for url to match, for a new network request (network), or for time seconds. timeout defaults to 10 s.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -173,6 +172,7 @@ Wait for text to appear (text) or disappear (textGone), for target to become vis
 | `target` | string | no |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
 | `state` | `"visible"`, `"hidden"`, `"attached"`, `"detached"` | no | `"visible"` |  |  |
 | `url` | string | no |  |  | Substring of the URL, or /regex/. |
+| `network` | string \\| object | no |  |  |  |
 | `time` | number | no |  | 0.1 to 60 |  |
 | `timeout` | number | no | `10` | 0.1 to 60 |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
@@ -187,6 +187,7 @@ Screenshot the viewport, the full page (fullPage: true) or one element (target).
 | `fullPage` | boolean | no | `false` |  |  |
 | `format` | `"jpeg"`, `"png"` | no |  |  | Default: from path's extension, else jpeg. |
 | `path` | string | no |  |  | Absolute path to save to. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `file_upload`
@@ -198,7 +199,8 @@ Attach local files (absolute paths) to a file input or to the upload button that
 | `target` | string | yes |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
 | `paths` | string[] | yes |  |  |  |
 | `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
-| `wait` | object | no |  | keys: text, textGone, target, state, url, time, timeout | Then wait for one wait_for condition. |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `handle_dialog`
@@ -214,20 +216,24 @@ Set how dialogs in your tab are answered: accept: true/false, promptText, scope:
 
 ## `evaluate`
 
-Run JavaScript in the page (page globals available). function: "() => document.title", or "(el) => el.value" with target: a ref. Promises are awaited (timeout). action: true when the code changes the page: outcome after it reacts, like click. Use it whenever no other tool fits.
+Run JS in the page: "() => ...", "(arg) => ...", or "(el, arg) => ..." with target. Supports frame (id, "f2", URL substring, "all"), init (document_start), action (settle outcome), wait, and lane ("auto" falls back to CDP when userScripts is off or target is in a closed shadow root).
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `function` | string | yes |  |  |  |
+| `arg` | any | no |  |  |  |
 | `target` | string | no |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
+| `frame` | integer \\| string | no |  |  |  |
+| `init` | boolean | no | `false` |  | Run at document_start on future loads of this tab. |
+| `action` | boolean | no | `false` |  | Wait for the page to settle and return outcome. |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
 | `timeout` | number | no | `30` | 1 to 300 |  |
-| `action` | boolean | no | `false` |  |  |
-| `trusted` | boolean | no | `false` |  | Real input through Chrome's debugger (shows its debugging bar). |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `run`
 
-Run Playwright code for anything the other tools do not cover (drag, coordinates, routes, cookies, emulation, loops). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.
+Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -237,15 +243,54 @@ Run Playwright code for anything the other tools do not cover (drag, coordinates
 
 ## `network_requests`
 
-List the tab's network requests (filter, types, since, limit) or one request's details (id). Response bodies need captureBodies: true first (shows Chrome's debugging bar until turned off). To call an API with the page's cookies, use evaluate with fetch.
+List/filter network requests (filter matches URL, method, type, headers, or body; types, status, since, limit, clear) or inspect one (id, body). Request bodies need no debugger; response bodies need captureBodies: true.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `filter` | string | no |  |  | Substring of the URL, or /regex/. |
+| `filter` | string | no |  |  |  |
 | `types` | `"document"`, `"xhr"`, `"script"`, `"stylesheet"`, `"image"`, `"media"`, `"font"`, `"websocket"`, `"other"`[] | no |  |  | xhr covers fetch too. |
+| `status` | integer \\| string | no |  |  |  |
 | `since` | integer | no |  | at least 0 |  |
-| `limit` | integer | no | `50` | 1 to 500 |  |
+| `limit` | integer | no | `100` | at least 0 | Max items (0 = unlimited), newest first. |
 | `id` | integer | no |  | at least 1 |  |
 | `body` | boolean | no | `false` |  |  |
+| `clear` | boolean | no | `false` |  |  |
 | `captureBodies` | boolean | no |  |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
+
+## `console`
+
+Read or clear console logs, exceptions, resource load errors, and CSP violations from a tab. Default lane "auto" runs without the debugger (merging CDP Log/Runtime if attached) and falls back to CDP on unscriptable pages.
+
+| Parameter | Type | Required | Default | Limits | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `levels` | `"error"`, `"warn"`, `"info"`, `"log"`, `"debug"`, `"exception"`, `"csp"`[] | no |  |  |  |
+| `filter` | string | no |  |  |  |
+| `clear` | boolean | no | `false` |  |  |
+| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
+| `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
+
+## `storage`
+
+Read, set, delete, or clear Chrome cookies (including HttpOnly, Incognito, and partitioned CHIPS) without the debugger.
+
+| Parameter | Type | Required | Default | Limits | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `action` | `"get"`, `"set"`, `"delete"`, `"clear"` | no | `"get"` |  |  |
+| `key` | string | no |  |  |  |
+| `value` | any | no |  |  |  |
+| `url` | string | no |  |  |  |
+| `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
+
+## `downloads`
+
+List, wait for, or cancel Chrome downloads without the debugger.
+
+| Parameter | Type | Required | Default | Limits | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `action` | `"list"`, `"wait"`, `"cancel"` | no | `"list"` |  |  |
+| `id` | integer | no |  | at least 0 |  |
+| `filter` | string | no |  |  |  |
+| `limit` | integer | no | `50` | at least 0 | Max items for list (0 = unlimited). |
+| `timeout` | number | no | `30` | 1 to 300 |  |
+| `browser` | string | no |  |  |  |

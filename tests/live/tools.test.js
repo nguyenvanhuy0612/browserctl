@@ -72,14 +72,16 @@ describe("DOM-lane runtime", () => {
     }
   });
 
-  test("DOM-E06 / EVAL-E06 userScripts off: USER_SCRIPTS_OFF on a strict-CSP page, trusted still evaluates", async () => {
+  test("DOM-E06 / EVAL-E06 userScripts off: lane dom returns USER_SCRIPTS_OFF, default lane auto falls back to CDP", async () => {
     const s = h.newSession();
     await freshPage(h, s, "csp/page.html");
     await h.setUserScripts(false);
     try {
-      const off = await h.call("evaluate", { function: "() => document.title" }, s);
+      const off = await h.call("evaluate", { function: "() => document.title", lane: "dom" }, s);
       assert.equal(off.error?.code, "USER_SCRIPTS_OFF", JSON.stringify(off));
-      assert.equal((await h.ok("evaluate", { function: "() => document.title", trusted: true }, s)).value, "Fixture page");
+      const fallback = await h.ok("evaluate", { function: "() => document.title" }, s);
+      assert.equal(fallback.lane, "cdp");
+      assert.equal(fallback.value, "Fixture page");
     } finally {
       await h.setUserScripts(true);
     }
@@ -244,7 +246,7 @@ describe("screenshots, uploads, network", () => {
     }
   });
 
-  test("NET-E02 filter, types and since pick the right requests", async () => {
+  test("NET-E02 filter, types, status and since pick the right requests", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     await h.ok("evaluate", { function: "async () => { await fetch('/other.html'); await fetch('/child.html'); return 1; }" }, s);
@@ -254,7 +256,7 @@ describe("screenshots, uploads, network", () => {
     assert.ok(doc, JSON.stringify(all));
     assert.deepEqual((await h.ok("network_requests", { filter: "child" }, s)).requests.map((/** @type {any} */ r) => r.url.split("/").pop()), ["child.html"]);
     assert.deepEqual((await h.ok("network_requests", { filter: "/other\\.html$/" }, s)).requests.length, 1);
-    assert.ok((await h.ok("network_requests", { types: ["document"] }, s)).requests.every((/** @type {any} */ r) => r.type === "document"));
+    assert.ok((await h.ok("network_requests", { types: ["document"], status: 200 }, s)).requests.every((/** @type {any} */ r) => r.type === "document" && r.status === 200));
     const newer = (await h.ok("network_requests", { since: doc.id }, s)).requests;
     assert.ok(newer.length >= 2 && newer.every((/** @type {any} */ r) => r.id > doc.id), JSON.stringify(newer));
   });
@@ -281,33 +283,33 @@ describe("CDP lane lifecycle", () => {
     assert.equal(r.value, "later");
   });
 
-  test("CLICK-E06 after an idle detach, a ref taken before it still clicks with trusted", async () => {
+  test("CLICK-E06 after an idle detach, a ref taken before it still clicks with lane cdp", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     const ref = refIn((await h.ok("snapshot", {}, s)).snapshot, 'button "Native button"');
-    await h.ok("click", { target: ref, trusted: true }, s);
+    await h.ok("click", { target: ref, lane: "cdp" }, s);
     await sleep(4500);
     assert.deepEqual(attachedTabs(), []);
-    await h.ok("click", { target: ref, trusted: true }, s);
+    await h.ok("click", { target: ref, lane: "cdp" }, s);
     assert.deepEqual(await pageLog(h, s), ["native trusted=true", "native trusted=true"]);
   });
 
-  test("RLY-E03 a stopped service worker reconnects and the next trusted call attaches again", async () => {
+  test("RLY-E03 a stopped service worker reconnects and the next cdp call attaches again", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    await h.ok("click", { target: "#native", trusted: true }, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
     await h.stopServiceWorker();
     for (let i = 0; i < 350 && h.daemon.browsers.connected().length === 0; i++) await sleep(100);
     await sleep(500);
     assert.equal(h.daemon.browsers.connected().length, 1);
-    await h.ok("click", { target: "#native", trusted: true }, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
     assert.deepEqual(await pageLog(h, s), ["native trusted=true", "native trusted=true"]);
   });
 
   test("RLY-E04 / SES-E02 a daemon that dies with a tab attached: the new daemon detaches it on reconnect", async () => {
     const s = h.newSession();
     const tab = await freshPage(h, s);
-    await h.ok("click", { target: "#native", trusted: true }, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
     assert.ok((await browserLink().request("debugger.list")).tabIds.includes(tab));
     await h.restartDaemon();
     let attached = [tab];
@@ -358,7 +360,7 @@ socket("cdp", "ws://127.0.0.1:${h.port}/cdp?session=${s}");
     assert.notEqual(poc.extension, "open");
     assert.notEqual(poc.cdp, "open");
     assert.equal(h.daemon.browsers.connected().length, 1, "no fake browser registered");
-    const { tabs } = await h.ok("tabs", { action: "list", all: true }, s);
+    const { tabs } = await h.ok("tabs", { action: "list" }, s);
     assert.deepEqual(tabs.filter((/** @type {any} */ t) => t.url.includes("poc=")), [], "no tab opened by the page");
     // the real clients still work: the extension, the DOM lane, and a run worker over /cdp
     assert.equal((await h.ok("run", { code: "return await page.evaluate(() => 1 + 1);", timeout: 10 }, s)).value, 2);

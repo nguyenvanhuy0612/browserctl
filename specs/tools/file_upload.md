@@ -15,6 +15,7 @@ Attach local files to a file input, or to whatever file chooser a button opens.
 | `paths` | string[] | yes | | absolute paths on the daemon's host; empty list clears the input | files |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to be actionable (`actions.md`) |
 | `wait` | object | no | none | one `wait_for` condition plus `timeout` | wait for it after the action settles (`actions.md`) |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"auto"` uses DOM for `<input type=file>` up to 25 MB and falls back to CDP; `"dom"` forbids CDP; `"cdp"` uses CDP file chooser |
 | `tab` | integer | no | current tab | owned tab | which tab |
 
 ## Behaviour

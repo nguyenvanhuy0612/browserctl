@@ -26,9 +26,9 @@ export const HINTS = {
   FILE_NOT_FOUND: "Pass absolute paths of existing files on this machine.",
   BODY_UNAVAILABLE: "Turn on network_requests({captureBodies: true}) and repeat the action.",
   EVAL_ERROR: "Fix the code; the message has the page's error.",
-  USER_SCRIPTS_OFF: "Turn on 'Allow User Scripts' for browserctl in chrome://extensions, or retry with trusted: true.",
-  DEBUGGER_CANCELED: "The user stopped debugging in this browser. Retry without trusted, or ask the user and call status({allowDebugger: true}).",
-  DEBUGGER_BUSY: "Another debugger (DevTools) is attached to this tab. Close it there, or retry without trusted.",
+  USER_SCRIPTS_OFF: 'Turn on "Allow User Scripts" for browserctl in chrome://extensions, or use lane: "cdp" (or default "auto").',
+  DEBUGGER_CANCELED: 'The user stopped debugging in this browser. Retry with lane: "dom", or ask the user and call status({allowDebugger: true}).',
+  DEBUGGER_BUSY: 'Another debugger (DevTools) is attached to this tab. Close it there, or retry with lane: "dom".',
   TIMEOUT: "The call took too long. Check the page with snapshot.",
   INTERNAL_ERROR: "A fault in browserctl. Retry once; if it repeats, report it with the call log.",
 };

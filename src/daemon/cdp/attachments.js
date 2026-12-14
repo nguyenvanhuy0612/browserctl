@@ -70,6 +70,19 @@ export class Attachments extends EventEmitter {
     return this.#tabs.get(tabId)?.info;
   }
 
+  /** @param {number} tabId */
+  isAttached(tabId) {
+    return Boolean(this.#tabs.get(tabId)?.attached);
+  }
+
+  /** @type {Set<(tabId: number) => Promise<void> | void>} */
+  #reattachHooks = new Set();
+
+  /** Registers a hook invoked after a tab re-attaches following an idle detach. @param {(tabId: number) => Promise<void> | void} fn */
+  onReattach(fn) {
+    this.#reattachHooks.add(fn);
+  }
+
   /** @param {number} tabId @param {import("./relay.js").CdpRelay} relay */
   addRelay(tabId, relay) {
     this.#entry(tabId).relays.add(relay);
@@ -109,7 +122,10 @@ export class Attachments extends EventEmitter {
         entry.inputReady = null;
         // Background tabs do not render without it; harmless for a foreground tab.
         await this.#raw(tabId, undefined, "Emulation.setFocusEmulationEnabled", { enabled: true });
-        if (entry.ever) for (const relay of entry.relays) await relay.restore(tabId);
+        if (entry.ever) {
+          for (const relay of entry.relays) await relay.restore(tabId);
+          for (const hook of this.#reattachHooks) await hook(tabId);
+        }
         entry.ever = true;
       })().finally(() => {
         entry.attaching = null;

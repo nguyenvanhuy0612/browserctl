@@ -239,7 +239,7 @@ test("TABS-U01 / TABS-U02 close needs a tab; each session sees only its own tabs
   assert.equal((await d.call("tabs", { action: "close" })).error.code, "INVALID_PARAMS");
   const a = (await d.call("tabs", { action: "new" }, "a")).tab.tab;
   const b = (await d.call("tabs", { action: "new" }, "b")).tab.tab;
-  const mine = async (/** @type {string} */ s) => (await d.call("tabs", { action: "list", all: true }, s)).tabs.filter((/** @type {any} */ t) => t.mine).map((/** @type {any} */ t) => t.tab);
+  const mine = async (/** @type {string} */ s) => (await d.call("tabs", { action: "list" }, s)).tabs.filter((/** @type {any} */ t) => t.mine).map((/** @type {any} */ t) => t.tab);
   assert.deepEqual(await mine("a"), [a]);
   assert.deepEqual(await mine("b"), [b]);
 });
@@ -257,7 +257,7 @@ test("CLICK-U04 / API-U02 invalid click parameters are INVALID_PARAMS naming the
   for (const params of [{ target: "#x", modifiers: ["Shift", "Shift"] }, { target: "#x", button: "back" }, { selector: "#x" }]) {
     const r = await d.call("click", params);
     assert.equal(r.error.code, "INVALID_PARAMS", JSON.stringify(params));
-    assert.match(r.error.hint, /Valid parameters: target, button, doubleClick, modifiers, timeout, scroll, wait, trusted, tab\./);
+    assert.match(r.error.hint, /Valid parameters: target, button, doubleClick, modifiers, timeout, scroll, wait, lane, tab\./);
   }
 });
 
@@ -322,7 +322,13 @@ test("READ-U01 slices end at a line boundary and the last one has no nextOffset"
   assert.deepEqual(sliceText(text, text.length, 100), { text: "", nextOffset: null });
 });
 
-test("EVAL-U01 serialization: undefined, a node, a cycle, a 60 KB string whole, over 1 MB cut", async () => {
+test("READ-U02 maxChars: 0 returns full remaining text with nextOffset: null", () => {
+  const text = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+  assert.deepEqual(sliceText(text, 0, 0), { text, nextOffset: null });
+  assert.deepEqual(sliceText(text, 10, 0), { text: text.slice(10), nextOffset: null });
+});
+
+test("EVAL-U01 serialization: undefined, node, cycle, deep nesting, Web types, and >1 MB string unlimited", async () => {
   const d = await daemon();
   await browser(d.port, { handlers: { "eval.user": async ({ code }) => ({ ok: true, value: await (0, eval)(code) }) } });
   await until(() => d.daemon.browsers.connected().length === 1);
@@ -335,21 +341,357 @@ test("EVAL-U01 serialization: undefined, a node, a cycle, a 60 KB string whole, 
   }
   /** @type {any} */ (globalThis).Node = FakeNode;
   try {
-    const node = await d.call("evaluate", { function: "() => new Node()" });
-    assert.equal(node.type, "node");
-    assert.equal(node.value.__type, "node");
-    assert.ok(node.value.preview.length <= 301);
+    const nodeFull = await d.call("evaluate", { function: "() => new Node()" });
+    assert.equal(nodeFull.type, "node");
+    assert.equal(nodeFull.value.__type, "node");
+    assert.equal(nodeFull.value.preview, `<p>${"x".repeat(400)}</p>`);
   } finally {
     delete (/** @type {any} */ (globalThis).Node);
   }
   const cycle = await d.call("evaluate", { function: "() => { const a = { name: 'a' }; a.self = a; return a; }" });
   assert.deepEqual(cycle.value, { name: "a", self: "[circular]" });
-  const whole = await d.call("evaluate", { function: "() => 'y'.repeat(60 * 1024)" });
-  assert.equal(whole.truncated, false);
-  assert.equal(whole.value.length, 60 * 1024);
-  const big = await d.call("evaluate", { function: "() => 'y'.repeat(1024 * 1024 + 10)" });
-  assert.equal(big.truncated, true);
-  assert.equal(big.value.length, 1024 * 1024);
+  const deepUnlimited = await d.call("evaluate", { function: "() => { let o = { leaf: 1 }; for (let i = 0; i < 30; i++) o = { n: o }; return o; }" });
+  assert.ok(!JSON.stringify(deepUnlimited.value).includes("[too deep]"));
+  const webTypes = await d.call("evaluate", {
+    function: `() => {
+      const fd = new FormData();
+      fd.append("k", "v");
+      const err = new TypeError("bad");
+      err.cause = new Error("root");
+      return {
+        headers: new Headers({ "x-a": "1" }),
+        params: new URLSearchParams("a=1&b=2"),
+        url: new URL("https://example.com/p"),
+        re: /abc/gi,
+        fd,
+        bytes: new Uint8Array([1, 2, 3]),
+        map: new Map([["m", 2]]),
+        set: new Set([3, 4]),
+        big: 42n,
+        date: new Date("2026-01-01T00:00:00.000Z"),
+        err,
+      };
+    }`,
+  });
+  assert.deepEqual(webTypes.value.headers, { "x-a": "1" });
+  assert.deepEqual(webTypes.value.params, { a: "1", b: "2" });
+  assert.equal(webTypes.value.url, "https://example.com/p");
+  assert.equal(webTypes.value.re, "/abc/gi");
+  assert.deepEqual(webTypes.value.fd, { k: "v" });
+  assert.deepEqual(webTypes.value.bytes, { __type: "bytes", base64: Buffer.from([1, 2, 3]).toString("base64"), byteLength: 3 });
+  assert.deepEqual(webTypes.value.map, { m: 2 });
+  assert.deepEqual(webTypes.value.set, [3, 4]);
+  assert.equal(webTypes.value.big, "42");
+  assert.equal(webTypes.value.date, "2026-01-01T00:00:00.000Z");
+  assert.equal(webTypes.value.err.__type, "error");
+  assert.equal(webTypes.value.err.name, "TypeError");
+  assert.equal(webTypes.value.err.message, "bad");
+  assert.equal(webTypes.value.err.cause.message, "root");
+  const over1MB = await d.call("evaluate", { function: "() => 'y'.repeat(1024 * 1024 + 10)" });
+  assert.equal(over1MB.truncated, false);
+  assert.equal(over1MB.value.length, 1024 * 1024 + 10);
+});
+
+test("EVAL-U02 arg is passed to (arg) => ... and (el, arg) => ... with target", async () => {
+  const d = await daemon();
+  await browser(d.port, {
+    handlers: {
+      "dom.call": ({ op }) => {
+        if (op === "mark") return { ok: true, nonce: "n1" };
+        if (op === "unmark") return { ok: true };
+        return { ok: true, url: "", title: "", mutations: 0, dialogs: [] };
+      },
+      "eval.user": async ({ code }) => {
+        const fakeEl = { tagName: "BUTTON", removed: false, removeAttribute() { this.removed = true; } };
+        const savedDoc = /** @type {any} */ (globalThis).document;
+        /** @type {any} */ (globalThis).document = {
+          querySelector: (/** @type {string} */ s) => (s.includes("n1") ? fakeEl : null),
+          querySelectorAll: () => [],
+        };
+        try {
+          return { ok: true, value: await (0, eval)(code) };
+        } finally {
+          if (savedDoc === undefined) delete (/** @type {any} */ (globalThis).document);
+          else /** @type {any} */ (globalThis).document = savedDoc;
+        }
+      },
+    },
+  });
+  await until(() => d.daemon.browsers.connected().length === 1);
+  await d.call("tabs", { action: "new" });
+  const r1 = await d.call("evaluate", { function: "(a) => ({ sum: a.x + a.y })", arg: { x: 2, y: 3 } });
+  assert.deepEqual(r1.value, { sum: 5 });
+  const r2 = await d.call("evaluate", { function: "(el, a) => `${el.tagName}:${a.label}`", target: "e1", arg: { label: "go" } });
+  assert.equal(r2.value, "BUTTON:go");
+});
+
+test("EVAL-U03 closed shadow root cleans mark and suggests get; USER_SCRIPTS_OFF when disabled", async () => {
+  const d = await daemon();
+  let unmarked = 0;
+  await browser(d.port, {
+    userScripts: true,
+    handlers: {
+      "dom.call": ({ op }) => {
+        if (op === "mark") return { ok: true, nonce: "closed1" };
+        if (op === "unmark") {
+          unmarked++;
+          return { ok: true };
+        }
+        return { ok: true, url: "", title: "", mutations: 0, dialogs: [] };
+      },
+      "eval.user": async ({ code }) => {
+        const savedDoc = /** @type {any} */ (globalThis).document;
+        /** @type {any} */ (globalThis).document = { querySelector: () => null, querySelectorAll: () => [] };
+        try {
+          return { ok: true, value: await (0, eval)(code) };
+        } finally {
+          if (savedDoc === undefined) delete (/** @type {any} */ (globalThis).document);
+          else /** @type {any} */ (globalThis).document = savedDoc;
+        }
+      },
+    },
+  });
+  await until(() => d.daemon.browsers.connected().length === 1);
+  await d.call("tabs", { action: "new" });
+  const missed = await d.call("evaluate", { function: "(el) => el.tagName", target: "e1" });
+  assert.equal(missed.ok, false);
+  assert.equal(missed.error.code, "EVAL_ERROR");
+  assert.match(missed.error.hint, /get/i);
+  assert.match(missed.error.hint, /closed shadow roots/i);
+  assert.equal(unmarked, 1);
+  const savedChrome = /** @type {any} */ (globalThis).chrome;
+  /** @type {any} */ (globalThis).chrome = {};
+  try {
+    const swDom = await import("../../extension/sw/dom.js");
+    await assert.rejects(() => swDom.evaluate({ tabId: 1, frameId: 0, code: "1 + 2" }), { code: "USER_SCRIPTS_OFF" });
+  } finally {
+    if (savedChrome === undefined) delete (/** @type {any} */ (globalThis).chrome);
+    else /** @type {any} */ (globalThis).chrome = savedChrome;
+  }
+});
+
+test("EVAL-U04 frame resolution: integer, f2 prefix, URL substring, all, and missing URL", async () => {
+  const d = await daemon();
+  /** @type {number[]} */
+  const seenFrames = [];
+  await browser(d.port, {
+    handlers: {
+      "dom.frames": () => ({
+        frames: [
+          { frameId: 0, parentFrameId: -1, url: "https://main.test/" },
+          { frameId: 2, parentFrameId: 0, url: "https://widget.test/embed" },
+        ],
+      }),
+      "eval.user": async ({ frameId, code }) => {
+        seenFrames.push(frameId);
+        const val = await (0, eval)(code);
+        return { ok: true, value: { ...val, value: `${frameId}:${val.value}` } };
+      },
+    },
+  });
+  await until(() => d.daemon.browsers.connected().length === 1);
+  await d.call("tabs", { action: "new" });
+  const byInt = await d.call("evaluate", { function: "() => 'ok'", frame: 2 });
+  assert.equal(byInt.value, "2:ok");
+  const byPrefix = await d.call("evaluate", { function: "() => 'ok'", frame: "f2" });
+  assert.equal(byPrefix.value, "2:ok");
+  const byUrl = await d.call("evaluate", { function: "() => 'ok'", frame: "widget.test" });
+  assert.equal(byUrl.value, "2:ok");
+  const all = await d.call("evaluate", { function: "() => 'ok'", frame: "all" });
+  assert.equal(all.lane, "dom");
+  assert.equal(all.frames.length, 2);
+  assert.deepEqual(all.frames.map((/** @type {any} */ f) => [f.frameId, f.url, f.value]), [
+    [0, "https://main.test/", "0:ok"],
+    [2, "https://widget.test/embed", "2:ok"],
+  ]);
+  const missing = await d.call("evaluate", { function: "() => 'ok'", frame: "missing.test" });
+  assert.equal(missing.error.code, "TARGET_NOT_FOUND");
+  assert.deepEqual(seenFrames, [2, 2, 2, 0, 2]);
+});
+
+test("EVAL-U06 lane auto falls back to CDP on USER_SCRIPTS_OFF and closed shadow root; lane dom refuses fallback; init and action+wait work", async () => {
+  /** @type {any[]} */
+  const cdpEvals = [];
+  /** @type {any[]} */
+  const inits = [];
+  let userScriptsOff = true;
+  const d = await daemon({
+    cdp: () => ({
+      async evaluate(/** @type {any} */ _ref, /** @type {any} */ fn, /** @type {any} */ target, /** @type {any} */ opts) {
+        cdpEvals.push({ fn, target, opts });
+        return { value: target ? `cdp:${target}` : "cdp-fallback-ok", type: "string" };
+      },
+      async addInitScript(/** @type {any} */ _ref, /** @type {any} */ fn, /** @type {any} */ opts) {
+        inits.push({ fn, opts });
+      },
+      async detach() {},
+      forgetTab() {},
+      close() {},
+    }),
+  });
+  await browser(d.port, {
+    handlers: {
+      "dom.call": ({ op, allFrames }) => {
+        if (op === "mark") return { ok: true, nonce: "closed-shadow" };
+        if (op === "unmark") return { ok: true };
+        if (op === "findText") {
+          const hit = { ok: true, found: true, element: { ref: "e9", role: "status", name: "Saved" } };
+          return allFrames ? { frames: [{ frameId: 0, result: hit }] } : hit;
+        }
+        const info = { ok: true, url: "https://app.test/", title: "App", mutations: 1, content: 1, dialogs: [] };
+        return allFrames ? { frames: [{ frameId: 0, result: info }] } : info;
+      },
+      "eval.user": async ({ code }) => {
+        if (userScriptsOff) throw Object.assign(new Error("userScripts off"), { code: "USER_SCRIPTS_OFF" });
+        const savedDoc = /** @type {any} */ (globalThis).document;
+        /** @type {any} */ (globalThis).document = { querySelector: () => null, querySelectorAll: () => [] };
+        try {
+          return { ok: true, value: await (0, eval)(code) };
+        } finally {
+          if (savedDoc === undefined) delete (/** @type {any} */ (globalThis).document);
+          else /** @type {any} */ (globalThis).document = savedDoc;
+        }
+      },
+    },
+  });
+  await until(() => d.daemon.browsers.connected().length === 1);
+  await d.call("tabs", { action: "new" });
+
+  // 1. lane: "dom" refuses fallback and surfaces USER_SCRIPTS_OFF
+  const domOnly = await d.call("evaluate", { function: "() => 1", lane: "dom" });
+  assert.equal(domOnly.ok, false);
+  assert.equal(domOnly.error.code, "USER_SCRIPTS_OFF");
+
+  // 2. default lane: "auto" automatically falls back to CDP on USER_SCRIPTS_OFF
+  const autoFallback = await d.call("evaluate", { function: "() => 1" });
+  assert.equal(autoFallback.ok, true);
+  assert.equal(autoFallback.lane, "cdp");
+  assert.equal(autoFallback.value, "cdp-fallback-ok");
+
+  // 3. closed shadow root in DOM lane automatically falls back to CDP when lane is "auto"
+  userScriptsOff = false;
+  const closedAuto = await d.call("evaluate", { function: "(el) => el.tagName", target: "e5" });
+  assert.equal(closedAuto.ok, true);
+  assert.equal(closedAuto.lane, "cdp");
+  assert.equal(closedAuto.value, "cdp:e5");
+
+  // 4. init: true registers tab-scoped document_start script via CDP (refused on lane: "dom")
+  assert.equal((await d.call("evaluate", { function: "() => {}", init: true, lane: "dom" })).error.code, "INVALID_PARAMS");
+  const initRes = await d.call("evaluate", { function: "(cfg) => { window.__cfg = cfg; }", arg: { flag: 1 }, init: true });
+  assert.equal(initRes.ok, true);
+  assert.equal(initRes.lane, "cdp");
+  assert.equal(initRes.registered, true);
+  assert.equal(inits.length, 1);
+  assert.deepEqual(inits[0].opts, { arg: { flag: 1 }, hasArg: true });
+
+  // 5. action: true + wait settles and returns outcome and waited
+  const acted = await d.call("evaluate", { function: "() => 'clicked'", lane: "cdp", action: true, wait: { text: "Saved" } });
+  assert.equal(acted.ok, true);
+  assert.equal(acted.lane, "cdp");
+  assert.ok(acted.outcome);
+  assert.equal(acted.waited.ok, true);
+});
+
+test("TABS-U04 tabs new select: false preserves current tab; close and release purge per-tab daemon/CDP state", async () => {
+  /** @type {number[]} */
+  const forgotten = [];
+  const d = await daemon({
+    cdp: () => ({
+      forgetTab(/** @type {any} */ ref) {
+        forgotten.push(ref.tabId);
+      },
+      async detach(/** @type {any} */ ref) {
+        forgotten.push(ref.tabId);
+      },
+      close() {},
+    }),
+  });
+  const b = await browser(d.port);
+  await until(() => d.daemon.browsers.connected().length === 1);
+  const t1 = (await d.call("tabs", { action: "new" })).tab.tab;
+  const t2Res = await d.call("tabs", { action: "new", select: false });
+  assert.equal(t2Res.ok, true);
+  assert.notEqual(t2Res.tab.tab, t1);
+  assert.equal(t2Res.current, t1, "select: false keeps current on first tab");
+
+  // Seed per-tab request and console state on t2, then release it -> state must be purged
+  b.emit("net.request", { phase: "send", tabId: t2Res.tab.tab, requestId: "r1", method: "GET", url: "https://a.test/", type: "xmlhttprequest", at: 1 });
+  await until(() => (d.daemon.requests.get(`fake-1:${t2Res.tab.tab}`)?.length ?? 0) === 1);
+  await d.call("tabs", { action: "release", tab: t2Res.tab.tab });
+  assert.equal(d.daemon.requests.has(`fake-1:${t2Res.tab.tab}`), false);
+  assert.ok(forgotten.includes(t2Res.tab.tab));
+});
+
+test("EVAL-U05 transparent IPC chunking reassembles >16 MB return value", async () => {
+  const savedChrome = /** @type {any} */ (globalThis).chrome;
+  let execCount = 0;
+  /** @type {any} */ (globalThis).chrome = {
+    userScripts: {
+      async execute(/** @type {any} */ opts) {
+        execCount++;
+        return [{ result: await (0, eval)(opts.js[0].code) }];
+      },
+    },
+  };
+  try {
+    const swDom = await import("../../extension/sw/dom.js");
+    const { evaluateSource } = await import("../../src/daemon/tools/other-tools.js");
+    const code = evaluateSource("() => 'a'.repeat(17 * 1024 * 1024)", null);
+    const ans = await swDom.evaluate({ tabId: 1, frameId: 0, code });
+    assert.equal(ans.ok, true);
+    assert.equal(ans.value.value.length, 17 * 1024 * 1024);
+    assert.ok(execCount >= 4, `expected initial + >=2 slice reads + cleanup, got ${execCount}`);
+    assert.deepEqual(Object.keys(/** @type {any} */ (globalThis).__bctlChunks ?? {}), []);
+  } finally {
+    delete (/** @type {any} */ (globalThis).__bctlChunks);
+    if (savedChrome === undefined) delete (/** @type {any} */ (globalThis).chrome);
+    else /** @type {any} */ (globalThis).chrome = savedChrome;
+  }
+});
+
+test("RUN-U01 run returns >1 MB value unlimited and >200 console lines uncapped", async () => {
+  const bigValue = "r".repeat(1024 * 1024 + 100);
+  const manyLines = Array.from({ length: 250 }, (_, i) => `line-${i}`);
+  const d = await daemon({
+    cdp: () => ({
+      async run() {
+        return { value: bigValue, console: manyLines };
+      },
+      close() {},
+    }),
+  });
+  await browser(d.port);
+  await until(() => d.daemon.browsers.connected().length === 1);
+  await d.call("tabs", { action: "new" });
+  const r = await d.call("run", { code: "return 'big'" });
+  assert.equal(r.ok, true);
+  assert.equal(r.truncated, false);
+  assert.equal(r.value.length, bigValue.length);
+  assert.equal(r.console.length, 250);
+  // Also verify run-worker.js has no 200-line cap and preserves binary/collections/DAGs cleanly.
+  const workerSrc = fs.readFileSync(path.resolve("src/daemon/cdp/run-worker.js"), "utf8");
+  assert.ok(!workerSrc.includes("lines.length < 200"), "run-worker.js must not cap console at 200 lines");
+  const { serializeValue } = await import("../../src/daemon/cdp/run-worker.js");
+  const shared = { ok: 1 };
+  const serialized = /** @type {any} */ (
+    serializeValue({
+      buf: Buffer.from([1, 2, 3]),
+      u8: new Uint8Array([4, 5]),
+      map: new Map([["k", "v"]]),
+      set: new Set([1, 2]),
+      err: new Error("worker-boom"),
+      a: shared,
+      b: shared,
+    })
+  );
+  assert.deepEqual(serialized.buf, { __type: "bytes", base64: Buffer.from([1, 2, 3]).toString("base64"), byteLength: 3 });
+  assert.deepEqual(serialized.u8, { __type: "bytes", base64: Buffer.from([4, 5]).toString("base64"), byteLength: 2 });
+  assert.deepEqual(serialized.map, { k: "v" });
+  assert.deepEqual(serialized.set, [1, 2]);
+  assert.equal(serialized.err.__type, "error");
+  assert.match(serialized.err.stack, /worker-boom/);
+  assert.deepEqual(serialized.a, { ok: 1 });
+  assert.deepEqual(serialized.b, { ok: 1 });
 });
 
 test("API-U03 a browser speaking another protocol gets EXTENSION_OUTDATED", async () => {

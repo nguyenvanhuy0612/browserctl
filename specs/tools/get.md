@@ -18,8 +18,8 @@ calls were `evaluate`, most of them reading one value).
 | `target` | string | yes | | ref or locator (`targets.md`) | the element |
 | `what` | string | no | `"text"` | `"text"`, `"value"`, `"attribute"`, `"property"`, `"html"`, `"state"`, `"box"` | what to read |
 | `name` | string | for `attribute` and `property` | | attribute name (`href`), or a property path (`dataset.id`, `validity.valid`) | which one |
-| `all` | boolean | no | `false` | | a selector matching several elements returns each of them (at most 100) instead of `AMBIGUOUS_TARGET` |
-| `maxChars` | integer | no | 5000 | 100 to 200000 | cut `text`, `html` and the text `value` of a contenteditable element |
+| `all` | boolean | no | `false` | | a selector matching several elements returns every one of them instead of `AMBIGUOUS_TARGET` |
+| `maxChars` | integer | no | 5000 | 0 or more (`0` = unlimited) | cut `text`, `html` and the text `value` of a contenteditable element |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to exist (`actions.md`); visibility is not required |
 | `tab` | integer | no | session's current tab | owned tab | which tab |
 
@@ -49,7 +49,7 @@ calls were `evaluate`, most of them reading one value).
 | `value` | any | without `all` | what was read |
 | `cut` | integer | without `all` | characters removed by `maxChars` (0 when none) |
 | `count` | integer | with `all` | how many elements matched |
-| `items` | `{resolved, value, cut}[]` | with `all` | the first 100 |
+| `items` | `{resolved, value, cut}[]` | with `all` | every matched item |
 
 ## Errors
 
@@ -70,6 +70,7 @@ all: true returns every match of a selector. Use it instead of evaluate to read 
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
 | GET-U01 | unit | `what: "attribute"` without `name`; `name` with `what: "text"` | `INVALID_PARAMS` |
+| GET-U02 | unit | `maxChars: 0` (uncut) with `all: true` over 100 items | full text returned with `cut: 0`; all items returned |
 | GET-E01 | live | locators fixture: text, value of text input, select (single and multiple), checkbox, `role=switch` with `aria-checked="true"` | values |
 | GET-E02 | live | attribute `href`, property `dataset.id`, property `validity.valid`, property `validity`, missing attribute | values, `"[object ValidityState]"`, `null` |
 | GET-E03 | live | `html` with `maxChars: 100`; `text` of a hidden element; `value` of a long contenteditable with `maxChars: 100` | cut reported; `textContent`; value cut to 100 |

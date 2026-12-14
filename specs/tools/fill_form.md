@@ -16,7 +16,7 @@ separate `select_option` and `check` tools.
 | `fields` | object[] | yes | | 1 to 50 entries | controls to set, in order |
 | `fields[].target` | string | yes | | ref or selector | the control |
 | `fields[].value` | string \| boolean \| string[] | yes | | string for text, select (value or label), range; boolean for checkbox, radio, switch; string[] for a multiple select | what to set |
-| `trusted` | boolean | no | `false` | | CDP lane for every field |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"cdp"` runs every field on the CDP lane |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to be actionable (`actions.md`) |
 | `scroll` | string | no | `"auto"` | `"auto"`, `"center"`, `"none"` | scrolling before the action (`actions.md`) |
 | `wait` | object | no | none | one `wait_for` condition plus `timeout` | wait for it after the action settles (`actions.md`) |
@@ -35,7 +35,7 @@ separate `select_option` and `check` tools.
      clicked and its handler decides. A label target (or text inside a label) whose control is
      visible clicks the control, so a link inside the label is not followed; a hidden control (a
      styled custom checkbox) is set through its label. The field's kind and the radio check come
-     from the DOM lane in both lanes, so `trusted` changes only how the click is sent;
+     from the DOM lane in both lanes, so `lane: "cdp"` changes only how the click is sent;
    - `<select>`: Playwright `selectOptions` by value, then by label; `string[]` only on
      `multiple`.
    A value whose type does not fit the element → `INVALID_PARAMS` naming the field.

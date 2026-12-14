@@ -52,7 +52,7 @@ Chrome runs a hidden tab's timers on one wake-up per second, so a reaction sched
 after the action may land after the 300 ms quiet window. The numbers stay: a 1 s window would add up
 to 700 ms to every action of every agent, and an agent that expects a later reaction names it with
 `wait` on the action (`actions.md`), which also covers the `requestAnimationFrame` case through
-`trusted: true`. The click's floor is the 500 ms navigation watch plus the 300 ms quiet window.
+`lane: "cdp"`. The click's floor is the 500 ms navigation watch plus the 300 ms quiet window.
 
 ## Tests
 

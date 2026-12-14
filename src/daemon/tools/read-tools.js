@@ -4,7 +4,7 @@ import { Daemon } from "../app.js";
 import { BctlError, toBctlError } from "../errors.js";
 import { annotate, fit, nestFrames, noticeLines, PDF_NOTICE } from "../snapshot-text.js";
 import { tabKey } from "../sessions.js";
-import { by, checkWait, tab, target, timeout, urlMatcher } from "./common.js";
+import { by, checkWait, networkCondition, networkMatcher, tab, target, timeout, urlMatcher } from "./common.js";
 
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -108,8 +108,7 @@ export const snapshot = {
       target: { ...target, description: "Snapshot only this element's subtree." },
       depth: { type: "integer", minimum: 1, maximum: 50, description: "Cut the tree below this depth. Default: no limit." },
       full: { type: "boolean", default: false, description: "Skip compaction and text folding." },
-      maxChars: { type: "integer", minimum: 1000, maximum: 200000, default: 20000, description: "Size budget; long text is folded harder before anything is cut." },
-      maxText: { type: "integer", minimum: 200, maximum: 200000, default: 2000, description: "Characters of running text kept before it is folded." },
+      maxChars: { type: "integer", minimum: 0, default: 20000, description: "Size budget (0 = unlimited); long text is folded harder before anything is cut." },
       tab,
     },
   },
@@ -129,9 +128,10 @@ export const snapshot = {
     }
     const notices = noticeLines(readiness, main.modal, main.canvas);
     const maxChars = p.maxChars ?? 20000;
-    // notice lines and their newlines count toward maxChars
+    // notice lines and their newlines count toward maxChars (unless unlimited)
     const noticeChars = notices.reduce((sum, line) => sum + line.length + 1, 0);
-    const fitted = fit(text, { full: p.full, maxChars: maxChars - noticeChars, maxText: p.maxText ?? 2000 });
+    const budget = maxChars === 0 ? 0 : Math.max(1, maxChars - noticeChars);
+    const fitted = fit(text, { full: p.full, maxChars: budget, maxText: budget === 0 ? 0 : 2000 });
     const info = await daemon.dom(ref, "info");
     const { dialogs } = await daemon.dom(ref, "dialogLog", { since: 0 });
     return {
@@ -155,6 +155,7 @@ export const snapshot = {
 /** @param {string} text @param {number} offset @param {number} maxChars */
 export function sliceText(text, offset, maxChars) {
   if (offset >= text.length) return { text: "", nextOffset: null };
+  if (maxChars === 0) return { text: text.slice(offset), nextOffset: null };
   let end = Math.min(text.length, offset + maxChars);
   if (end < text.length) {
     const lineEnd = text.lastIndexOf("\n", end);
@@ -174,7 +175,7 @@ export const read = {
       target: { ...target, description: "Read only this element." },
       main: { type: "boolean", default: false, description: "Only the main content (main, [role=main], or the largest article)." },
       offset: { type: "integer", minimum: 0, default: 0 },
-      maxChars: { type: "integer", minimum: 1000, maximum: 200000, default: 20000 },
+      maxChars: { type: "integer", minimum: 0, default: 20000 },
       links: { type: "boolean", default: true, description: "Write links as [text](url)." },
       tab,
     },
@@ -213,8 +214,8 @@ export const get = {
       target,
       what: { type: "string", enum: ["text", "value", "attribute", "property", "html", "state", "box"], default: "text" },
       name: { type: "string", minLength: 1, description: "Attribute name, or property path (dataset.id), for what: attribute | property." },
-      all: { type: "boolean", default: false, description: "Every element the selector matches (at most 100) instead of AMBIGUOUS_TARGET." },
-      maxChars: { type: "integer", minimum: 100, maximum: 200000, default: 5000, description: "Cut text and html values." },
+      all: { type: "boolean", default: false, description: "Every element the selector matches instead of AMBIGUOUS_TARGET." },
+      maxChars: { type: "integer", minimum: 0, default: 5000, description: "Cut text and html values (0 = unlimited)." },
       timeout: { ...timeout, description: "Seconds to wait for the target to exist (it need not be visible)." },
       tab,
     },
@@ -236,10 +237,11 @@ export const get = {
 /**
  * Polls one wait_for condition (specs/tools/wait_for.md) until it holds or `timeout` seconds pass.
  * @param {Daemon} daemon @param {import("../sessions.js").TabRef} ref
- * @param {{text?: string, textGone?: string, target?: string, state?: string, url?: string, time?: number, timeout?: number}} p
- * @returns {Promise<{ok: true, waitedMs: number, matched: any} | {ok: false, waitedMs: number, lastSeen: any}>}
+ * @param {{text?: string, textGone?: string, target?: string, state?: string, url?: string, network?: string | {url?: string, method?: string, status?: number | string}, time?: number, timeout?: number}} p
+ * @param {{netBaseline?: number}} [options]
+ * @returns {Promise<{ok: true, waitedMs: number, matched: any, waited?: "network", request?: {id: number, method: string, url: string, status: number | null, ms: number | null}} | {ok: false, waitedMs: number, lastSeen: any}>}
  */
-export async function waitUntil(daemon, ref, p) {
+export async function waitUntil(daemon, ref, p, { netBaseline: preBaseline } = {}) {
   const started = Date.now();
   const timeoutS = p.timeout ?? 10;
   const state = p.state ?? "visible";
@@ -249,11 +251,29 @@ export async function waitUntil(daemon, ref, p) {
   }
   const deadline = started + timeoutS * 1000;
   const urlMatches = p.url !== undefined ? urlMatcher(p.url, "url") : null;
+  const netKey = tabKey(ref.instanceId, ref.tabId);
+  const netBaseline = p.network !== undefined ? (preBaseline ?? daemon.requestSeq.get(netKey) ?? daemon.requests.get(netKey)?.at(-1)?.id ?? 0) : 0;
+  const netMatch = p.network !== undefined ? networkMatcher(p.network, "network") : () => true;
   /** @type {any} */
   let last = null;
   for (;;) {
     try {
-      if (p.url !== undefined) {
+      if (p.network !== undefined) {
+        const list = daemon.requests.get(netKey) ?? [];
+        const candidates = list.filter((r) => r.id > netBaseline && (r.status !== null || r.error));
+        const hit = candidates.find((r) => netMatch(r));
+        const tail = candidates.at(-1);
+        last = tail ? `${candidates.length} new requests (last: ${tail.method} ${tail.url} ${tail.status ?? tail.error})` : "no new completed requests";
+        if (hit) {
+          return {
+            ok: true,
+            waitedMs: Date.now() - started,
+            matched: null,
+            waited: "network",
+            request: { id: hit.id, method: hit.method, url: hit.url, status: hit.status, ms: hit.ms },
+          };
+        }
+      } else if (p.url !== undefined) {
         const { url } = await daemon.linkOf(ref).request("tabs.get", { tabId: ref.tabId });
         last = url;
         if (/** @type {(url: string) => boolean} */ (urlMatches)(url)) return { ok: true, waitedMs: Date.now() - started, matched: null };
@@ -276,17 +296,17 @@ export async function waitUntil(daemon, ref, p) {
       last = e.code;
     }
     if (Date.now() >= deadline) return { ok: false, waitedMs: Date.now() - started, lastSeen: last };
-    await sleep(200);
+    await sleep(p.network !== undefined ? 50 : 200);
   }
 }
 
 /**
  * The `wait` of an action (specs/actions.md): runs after the action; a timeout is reported, not thrown.
- * @param {Daemon} daemon @param {import("../sessions.js").TabRef} ref @param {any} wait
+ * @param {Daemon} daemon @param {import("../sessions.js").TabRef} ref @param {any} wait @param {{netBaseline?: number}} [options]
  */
-export async function afterWait(daemon, ref, wait) {
+export async function afterWait(daemon, ref, wait, options = {}) {
   if (!wait) return { waited: null, hint: null };
-  const waited = await waitUntil(daemon, ref, wait);
+  const waited = await waitUntil(daemon, ref, wait, options);
   const hint = waited.ok ? null : `The action ran, but the wait condition did not hold within ${wait.timeout ?? 10} s (last seen: ${waited.lastSeen}). Take a snapshot before acting again.`;
   return { waited, hint };
 }
@@ -295,7 +315,7 @@ export async function afterWait(daemon, ref, wait) {
 export const wait_for = {
   name: "wait_for",
   description:
-    "Wait for text to appear (text) or disappear (textGone), for target to become visible / hidden / attached / detached, for the URL to match (url), or for time seconds. timeout defaults to 10 s.",
+    "Wait for text to appear (text) or disappear (textGone), for target to become visible / hidden / attached / detached, for url to match, for a new network request (network), or for time seconds. timeout defaults to 10 s.",
   inputSchema: {
     type: "object",
     properties: {
@@ -304,6 +324,7 @@ export const wait_for = {
       target,
       state: { type: "string", enum: ["visible", "hidden", "attached", "detached"], default: "visible" },
       url: { type: "string", minLength: 1, description: "Substring of the URL, or /regex/." },
+      network: networkCondition,
       time: { type: "number", minimum: 0.1, maximum: 60 },
       timeout: { type: "number", minimum: 0.1, maximum: 60, default: 10 },
       tab,
@@ -318,6 +339,6 @@ export const wait_for = {
     const ref = await daemon.tab(session, p.tab);
     const r = await waitUntil(daemon, ref, p);
     if (!r.ok) throw new BctlError("TIMEOUT", `waited ${p.timeout} s; last seen: ${r.lastSeen}`, { lastSeen: r.lastSeen });
-    return { lane: "dom", waitedMs: r.waitedMs, matched: r.matched };
+    return { lane: "dom", waitedMs: r.waitedMs, matched: r.matched, ...(r.waited ? { waited: r.waited, request: r.request } : {}) };
   },
 };
