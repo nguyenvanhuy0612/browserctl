@@ -408,7 +408,7 @@ export class Daemon {
    * @param {() => Promise<any>} action
    */
   async act(ref, action) {
-    return this.#inTurn(ref, async () => {
+    return this.inTurn(ref, async () => {
       const before = await this.pageState(ref);
       const netBaseline = this.requestSeq.get(tabKey(ref.instanceId, ref.tabId)) ?? 0;
       const observer = this.observe(ref);
@@ -434,7 +434,7 @@ export class Daemon {
    * @param {() => Promise<T>} fn
    * @returns {Promise<T>}
    */
-  async #inTurn(ref, fn) {
+  async inTurn(ref, fn) {
     const key = tabKey(ref.instanceId, ref.tabId);
     const run = (this.#acting.get(key) ?? Promise.resolve()).then(fn);
     const ended = run.then(

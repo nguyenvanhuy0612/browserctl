@@ -34,7 +34,8 @@ The parameter is named `function`, as in playwright-mcp, which agents already kn
    the script runs at `document_start` in every frame of that tab only (never touching unowned user
    tabs). Returns `{ lane: "cdp", registered: true }`.
 3. Frame resolution:
-   - `"all"`: lists frames, executes in each scriptable frame, and returns `{ lane, frames: [{ frameId, url, value, type, truncated }] }`.
+   - `"all"`: lists frames, executes in each scriptable frame, and returns `{ lane, frames: [{ frameId, url, value, type, truncated }] }`. Both lanes report reusable Chrome frame IDs, not Playwright array indices.
+   - An explicit frame scopes `target` resolution to that document, even when sibling documents contain the same selector.
    - Integer or `"f<N>"`: targets that `frameId` (disambiguating duplicate `about:blank` iframes via a temporary root marker in the CDP lane).
    - Other string: resolves as a URL substring across the tab's frames, throwing `TARGET_NOT_FOUND` when unmatched.
 4. Lane execution:
@@ -106,6 +107,7 @@ Run JS in the page: "() => ...", "(arg) => ...", or "(el, arg) => ..." with targ
 | EVAL-U05 | unit | transparent IPC chunking reassembles >16 MB staged payload from `__bctlChunks` and cleans up | chunked payload reassembled and staging deleted |
 | EVAL-U06 | unit | `lane: "auto"` falls back to CDP on `USER_SCRIPTS_OFF` and closed shadow root; `lane: "dom"` refuses fallback; `init: true` registers tab-scoped `document_start` script; `action: true` + `wait` | `lane: "cdp"` on fallback and `init`; `USER_SCRIPTS_OFF` on `lane: "dom"`; `outcome` and `waited` returned |
 | EVAL-E01 | live | `() => document.title` | value |
+| EVAL-E13 | live | removed iframe followed by two same-URL children, same selector in all documents | `frame: "all"` returns reusable Chrome frame IDs; an explicit frame with a target never selects the main document or its sibling |
 | EVAL-E02 | live | `(el) => el.value` with a ref inside an open shadow root | value; mark removed |
 | EVAL-E03 | live | async function resolving after 1 s in a background tab | awaited |
 | EVAL-E04 | live | throws, rejects | `EVAL_ERROR` with message |

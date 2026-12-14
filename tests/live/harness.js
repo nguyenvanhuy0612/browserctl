@@ -11,7 +11,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { WebSocket } from "ws";
+import { EventEmitter } from "node:events";
 import { chromium } from "playwright-core";
 import { Daemon } from "../../src/daemon/app.js";
 import { CdpLane } from "../../src/daemon/cdp/lane.js";
@@ -90,43 +90,74 @@ function fixtureHandler(contents) {
 /** @param {http.Server} server @returns {Promise<http.Server>} */
 const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 
-/** @param {string} url */
-async function cdpClient(url) {
-  const ws = new WebSocket(url);
-  await new Promise((r) => ws.once("open", r));
+/** @param {import("node:stream").Writable} input @param {import("node:stream").Readable} output */
+function cdpClient(input, output) {
+  const messages = new EventEmitter();
+  /** @type {Error | undefined} */
+  let disconnected;
+  const disconnect = (/** @type {Error} */ error) => {
+    disconnected = error;
+    messages.emit("disconnect", error);
+  };
+  input.on("error", disconnect);
+  output.on("error", disconnect);
+  output.once("close", () => disconnect(new Error("test Chrome closed its debugging pipe")));
+  let pending = "";
+  output.setEncoding("utf8");
+  output.on("data", (chunk) => {
+    const parts = (pending + chunk).split("\0");
+    pending = parts.pop() ?? "";
+    for (const part of parts) messages.emit("message", JSON.parse(part));
+  });
   let id = 0;
   return {
     /** @param {string} method @param {object} [params] @param {string} [sessionId] @returns {Promise<any>} */
     send: (method, params = {}, sessionId) =>
       new Promise((resolve, reject) => {
+        if (disconnected) return reject(disconnected);
         const my = ++id;
-        const on = (/** @type {any} */ raw) => {
-          const m = JSON.parse(raw);
+        const timer = setTimeout(() => {
+          failed(new Error(`test Chrome did not answer ${method} within 8 s`));
+        }, 8000);
+        const failed = (/** @type {Error} */ error) => {
+          clearTimeout(timer);
+          messages.off("message", on);
+          messages.off("disconnect", failed);
+          reject(error);
+        };
+        const on = (/** @type {any} */ m) => {
           if (m.id !== my) return;
-          ws.off("message", on);
+          messages.off("message", on);
+          messages.off("disconnect", failed);
+          clearTimeout(timer);
           m.error ? reject(new Error(m.error.message)) : resolve(m.result);
         };
-        ws.on("message", on);
-        ws.send(JSON.stringify({ id: my, method, params, sessionId }));
+        messages.on("message", on);
+        messages.once("disconnect", failed);
+        input.write(`${JSON.stringify({ id: my, method, params, sessionId })}\0`);
       }),
     /** @param {string} method @param {string} sessionId @returns {Promise<any>} */
     nextEvent: (method, sessionId, timeoutMs = 5000) =>
       new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`no ${method} in ${timeoutMs} ms`)), timeoutMs);
-        const on = (/** @type {any} */ raw) => {
-          const m = JSON.parse(raw);
+        const timer = setTimeout(() => {
+          messages.off("message", on);
+          reject(new Error(`no ${method} in ${timeoutMs} ms`));
+        }, timeoutMs);
+        const on = (/** @type {any} */ m) => {
           if (m.method !== method || m.sessionId !== sessionId) return;
           clearTimeout(timer);
-          ws.off("message", on);
+          messages.off("message", on);
           resolve(m.params);
         };
-        ws.on("message", on);
+        messages.on("message", on);
       }),
-    close: () => ws.close(),
+    close: () => input.end(),
   };
 }
 
 export async function startHarness({ userScripts = true } = {}) {
+  const executable = process.env.BROWSERCTL_TEST_BROWSER || chromium.executablePath();
+  if (!fs.existsSync(executable)) throw new Error("Chrome for Testing not found. Set BROWSERCTL_TEST_BROWSER to an installed Chrome for Testing executable.");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bctl-live-"));
   const home = path.join(dir, "home");
   fs.mkdirSync(home);
@@ -147,34 +178,73 @@ export async function startHarness({ userScripts = true } = {}) {
   const secureBase = `https://127.0.0.1:${/** @type {net.AddressInfo} */ (secureFixtures.address()).port}`;
   const extension = extensionCopy(dir, port);
   const profile = path.join(dir, "profile");
+  const downloads = path.join(dir, "downloads");
+  fs.mkdirSync(downloads);
+  fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+  fs.writeFileSync(path.join(profile, "Default", "Preferences"), JSON.stringify({
+    signin: { allowed: false, allowed_on_next_startup: false },
+    download: { default_directory: downloads, prompt_for_download: false },
+  }));
   const proc = spawn(
-    chromium.executablePath(),
-    [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--remote-debugging-port=0", "--window-size=1200,900", "about:blank"],
-    { stdio: "ignore" },
+    executable,
+    [`--user-data-dir=${profile}`, "--disable-sync", "--disable-background-networking", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-extension-debugging", "--remote-debugging-pipe", "--window-size=1200,900", "about:blank"],
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   );
-  const portFile = path.join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 300 && !fs.existsSync(portFile); i++) await sleep(100);
-  await sleep(300);
-  const devtools = fs.readFileSync(portFile, "utf8").split("\n")[0];
-  const { webSocketDebuggerUrl } = /** @type {any} */ (await (await fetch(`http://127.0.0.1:${devtools}/json/version`)).json());
-  const side = await cdpClient(webSocketDebuggerUrl);
-  const { targetId } = await side.send("Target.createTarget", { url: "chrome://extensions", background: true });
-  await sleep(1000);
-  const { sessionId } = await side.send("Target.attachToTarget", { targetId, flatten: true });
-  /** @param {string} expression */
-  const onExtensionsPage = async (expression) =>
-    (await side.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
-  await onExtensionsPage("chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }).then(() => true)");
-  const extensionId = await onExtensionsPage("chrome.developerPrivate.getExtensionsInfo().then(l => l.find(e => e.name === 'browserctl').id)");
-  if (userScripts) {
-    await onExtensionsPage(`chrome.developerPrivate.updateExtensionConfiguration({ extensionId: '${extensionId}', userScriptsAccess: true }).then(() => true, e => String(e))`);
-    await onExtensionsPage(`chrome.developerPrivate.reload('${extensionId}', { failQuietly: true }).then(() => true)`);
+  const side = cdpClient(/** @type {import("node:stream").Writable} */ (proc.stdio[3]), /** @type {import("node:stream").Readable} */ (proc.stdio[4]));
+  const exited = new Promise(resolve => proc.once("close", resolve));
+  async function close() {
+    side.close();
+    daemon.cdp?.close();
+    if (proc.pid && proc.exitCode === null && proc.signalCode === null) proc.kill();
+    server.closeAllConnections();
+    server.close();
+    fixtures.close();
+    secureFixtures.close();
+    daemon.close();
+    await Promise.race([exited, sleep(1000)]);
+    if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
+      proc.kill("SIGKILL");
+      await exited;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
   }
-  for (let i = 0; i < 300 && daemon.browsers.connected().length === 0; i++) await sleep(100);
-  if (!daemon.browsers.connected().length) throw new Error("extension did not connect");
-
-  /** The targets the browser started with (its first tab, the extensions page): never closed by closeTabs. */
-  const initialPages = new Set(await pageTargets());
+  async function waitForExtension() {
+    for (let i = 0; i < 60 && !daemon.browsers.connected().length; i++) await sleep(100);
+    if (!daemon.browsers.connected().length) throw new Error("test extension did not connect to its isolated daemon in 6 s");
+  }
+  async function setup() {
+    const { id: extensionId } = await side.send("Extensions.loadUnpacked", { path: extension });
+    const { targetId } = await side.send("Target.createTarget", { url: "chrome://extensions", background: true });
+    const { sessionId } = await side.send("Target.attachToTarget", { targetId, flatten: true });
+    /** @param {string} expression */
+    const onExtensionsPage = async (expression) => {
+      const { result, exceptionDetails } = await side.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
+      if (exceptionDetails) throw new Error(`chrome://extensions: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
+      return result.value;
+    };
+    const readyBy = Date.now() + 5000;
+    while (!await onExtensionsPage("Boolean(globalThis.chrome?.developerPrivate?.updateProfileConfiguration)")) {
+      if (Date.now() >= readyBy) throw new Error("chrome://extensions did not expose developerPrivate within 5 s");
+      await sleep(50);
+    }
+    await onExtensionsPage("chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }).then(() => true)");
+    if (userScripts) {
+      await onExtensionsPage(`chrome.developerPrivate.updateExtensionConfiguration({ extensionId: '${extensionId}', userScriptsAccess: true }).then(() => true)`);
+      await onExtensionsPage(`chrome.developerPrivate.reload('${extensionId}', { failQuietly: true }).then(() => true)`);
+    }
+    await waitForExtension();
+    return { extensionId, onExtensionsPage, initialPages: new Set(await pageTargets()) };
+  }
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  const limit = /** @type {Promise<never>} */ (new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("test Chrome bootstrap exceeded 18 s")), 18000);
+  }));
+  const launchFailure = /** @type {Promise<never>} */ (new Promise((_, reject) => proc.once("error", reject)));
+  const { extensionId, onExtensionsPage, initialPages } = await Promise.race([setup(), limit, launchFailure]).catch(async (error) => {
+    await close();
+    throw error;
+  }).finally(() => clearTimeout(timer));
   async function pageTargets() {
     const { targetInfos } = await side.send("Target.getTargets");
     return targetInfos.filter((/** @type {any} */ t) => t.type === "page").map((/** @type {any} */ t) => /** @type {string} */ (t.targetId));
@@ -197,6 +267,7 @@ export async function startHarness({ userScripts = true } = {}) {
     async call(tool, params = {}, session = "test", headers = {}) {
       const res = await fetch(`http://127.0.0.1:${port}/v1/tools/${tool}`, {
         method: "POST",
+        signal: AbortSignal.timeout(25000),
         headers: { "content-type": "application/json", "x-browserctl-session": session, "x-browserctl-client": "live-test", ...headers },
         body: JSON.stringify(params),
       });
@@ -250,7 +321,7 @@ export async function startHarness({ userScripts = true } = {}) {
       await onExtensionsPage(`chrome.developerPrivate.updateExtensionConfiguration({ extensionId: '${extensionId}', userScriptsAccess: ${on} }).then(() => true, e => String(e))`);
       await onExtensionsPage(`chrome.developerPrivate.reload('${extensionId}', { failQuietly: true }).then(() => true)`);
       await sleep(500);
-      for (let i = 0; i < 300 && daemon.browsers.connected().length === 0; i++) await sleep(100);
+      await waitForExtension();
     },
     /** Stops the daemon as a crash would (its attachments stay in Chrome) and starts a new one on the same port. */
     async restartDaemon() {
@@ -259,14 +330,19 @@ export async function startHarness({ userScripts = true } = {}) {
       server.close();
       daemon.close();
       ({ daemon, server } = await startDaemon());
-      for (let i = 0; i < 300 && daemon.browsers.connected().length === 0; i++) await sleep(100);
-      if (!daemon.browsers.connected().length) throw new Error("extension did not reconnect");
+      await waitForExtension();
     },
     /** Stops the extension's service worker, as Chrome does when it is idle. */
     async stopServiceWorker() {
+      const previous = daemon.browsers.connected()[0];
       const { targetInfos } = await side.send("Target.getTargets");
       const worker = targetInfos.find((/** @type {any} */ t) => t.type === "service_worker" && t.url.includes(extensionId));
       await side.send("Target.closeTarget", { targetId: worker.targetId });
+      const deadline = Date.now() + 29000;
+      while (!daemon.browsers.connected().some(b => b.instanceId === previous.instanceId && b !== previous)) {
+        if (Date.now() >= deadline) throw new Error("stopped extension worker did not reconnect within 29 s");
+        await sleep(100);
+      }
     },
     /**
      * A tab the user opened: no session owns it and the daemon never armed it.
@@ -297,18 +373,7 @@ export async function startHarness({ userScripts = true } = {}) {
         if (!initialPages.has(targetId)) await side.send("Target.closeTarget", { targetId }).catch(() => {});
       }
     },
-    async close() {
-      side.close();
-      daemon.cdp?.close();
-      proc.kill();
-      server.closeAllConnections();
-      server.close();
-      fixtures.close();
-      secureFixtures.close();
-      daemon.close();
-      await sleep(500);
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
+    close,
   };
   return harness;
 }

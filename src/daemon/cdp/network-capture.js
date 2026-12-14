@@ -42,9 +42,12 @@ function decodeBody(raw, base64) {
  *   frameId?: string,
  *   initiator?: any,
  *   matchedId?: number,
+ *   evicted?: boolean,
  *   decoded?: ReturnType<typeof decodeBody>,
  * }} CapturedBody
  * @typedef {{
+ *   afterRequestId: number,
+ *   startedAt: number,
  *   seq: number,
  *   bodies: CapturedBody[],
  *   bytes: number,
@@ -55,12 +58,14 @@ function decodeBody(raw, base64) {
 
 export class NetworkCapture {
   #attachments;
+  #bodyLimit;
   /** @type {Map<number, Capture>} */
   #captures = new Map();
 
-  /** @param {import("./attachments.js").Attachments} attachments */
-  constructor(attachments) {
+  /** @param {Pick<import("./attachments.js").Attachments, "send" | "pin" | "unpin">} attachments @param {number} [bodyLimit] */
+  constructor(attachments, bodyLimit = TAB_BODY_LIMIT) {
     this.#attachments = attachments;
+    this.#bodyLimit = bodyLimit;
   }
 
   /**
@@ -71,18 +76,14 @@ export class NetworkCapture {
   prepare(tabId) {
     let capture = this.#captures.get(tabId);
     if (!capture) {
-      capture = { seq: 0, bodies: [], bytes: 0, inflight: new Map(), childSessions: new Set() };
+      capture = { afterRequestId: 0, startedAt: Date.now(), seq: 0, bodies: [], bytes: 0, inflight: new Map(), childSessions: new Set() };
       this.#captures.set(tabId, capture);
     }
     return capture;
   }
 
-  /** @param {number} tabId @param {boolean} on */
-  async setCapture(tabId, on) {
-    if (!on) {
-      this.forget(tabId);
-      return;
-    }
+  /** @param {number} tabId */
+  async enable(tabId) {
     const capture = this.prepare(tabId);
     this.#attachments.pin(tabId, "network");
     await this.#attachments.send(tabId, undefined, "Network.enable", {});
@@ -112,10 +113,12 @@ export class NetworkCapture {
     return this.#captures.has(tabId);
   }
 
-  /** @param {number} tabId */
-  clear(tabId) {
+  /** @param {number} tabId @param {number} afterRequestId last webRequest ID observed before the new epoch */
+  clear(tabId, afterRequestId) {
     const capture = this.#captures.get(tabId);
     if (!capture) return;
+    capture.afterRequestId = afterRequestId;
+    capture.startedAt = Date.now();
     capture.bodies = [];
     capture.bytes = 0;
     capture.inflight.clear();
@@ -165,6 +168,7 @@ export class NetworkCapture {
       if (req.postData !== undefined) existing.postData = req.postData;
       return;
     }
+    if (e.params.redirectResponse || (e.params.wallTime !== undefined && e.params.wallTime * 1000 < capture.startedAt)) return;
     const meta = {
       seq: ++capture.seq,
       url: req.url,
@@ -194,18 +198,7 @@ export class NetworkCapture {
       return;
     }
     const meta = capture.inflight.get(reqKey);
-    if (!meta) {
-      capture.inflight.set(reqKey, {
-        seq: ++capture.seq,
-        url: e.params.response.url,
-        redirectChain: [e.params.response.url],
-        method: "",
-        at: Date.now(),
-        sessionId: e.sessionId,
-        mimeType: e.params.response.mimeType,
-      });
-      return;
-    }
+    if (!meta) return;
     meta.mimeType = e.params.response.mimeType;
     if (e.params.response?.url && !meta.redirectChain.includes(e.params.response.url)) {
       meta.redirectChain.push(e.params.response.url);
@@ -215,12 +208,12 @@ export class NetworkCapture {
   /** @param {Capture} capture @param {any} e @param {string} reqKey @param {string} requestId */
   #onLoadingFinished(capture, e, reqKey, requestId) {
     const meta = capture.inflight.get(reqKey);
-    capture.inflight.delete(reqKey);
     if (!meta) return;
+    const bodies = capture.bodies;
     this.#attachments
       .send(e.tabId, e.sessionId, "Network.getResponseBody", { requestId })
       .then((/** @type {any} */ r) => {
-        if (typeof r?.body !== "string") return;
+        if (capture.bodies !== bodies || typeof r?.body !== "string") return;
         const size = r.body.length;
         capture.bodies.push({
           seq: meta.seq,
@@ -240,11 +233,25 @@ export class NetworkCapture {
         });
         capture.bodies.sort((a, b) => a.seq - b.seq);
         capture.bytes += size;
-        while (capture.bytes > TAB_BODY_LIMIT && capture.bodies.length) {
-          capture.bytes -= /** @type {CapturedBody} */ (capture.bodies.shift()).size;
+        if (capture.bytes > this.#bodyLimit) {
+          // Keep the FIFO slot even if its payload is evicted before the first lookup.
+          for (const old of capture.bodies) {
+            if (old.evicted) continue;
+            capture.bytes -= old.size;
+            old.evicted = true;
+            old.body = "";
+            delete old.decoded;
+            delete old.postData;
+            delete old.initiator;
+            if (capture.bytes <= this.#bodyLimit) break;
+          }
         }
+        while (capture.bodies.length > 1000 && capture.bodies[0].evicted) capture.bodies.shift();
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (capture.inflight.get(reqKey) === meta) capture.inflight.delete(reqKey);
+      });
   }
 
   /**
@@ -258,21 +265,50 @@ export class NetworkCapture {
     const byId = new Map();
     const capture = this.#captures.get(tabId);
     if (!capture) return byId;
+    /** @type {Map<string, CapturedBody[]>} */
+    const available = new Map();
+    /** @type {Map<string, string | null>} */
+    const redirects = new Map();
     for (const b of capture.bodies) {
       if (b.matchedId !== undefined) byId.set(b.matchedId, b);
-    }
-    const matchesUrl = (/** @type {CapturedBody} */ b, /** @type {any} */ r) => {
-      if (b.url === r.url || b.redirectChain.includes(r.url)) return true;
-      return Array.isArray(r.redirectChain) && r.redirectChain.some((/** @type {string} */ u) => b.url === u || b.redirectChain.includes(u));
-    };
-    for (const r of requests) {
-      if (r.error || r.status === null || SKIPPED_WEB_TYPES.has(r.type) || byId.has(r.id)) continue;
-      const hit = capture.bodies.find((b) => b.matchedId === undefined && (!b.method || b.method === r.method) && matchesUrl(b, r));
-      if (hit) {
-        hit.matchedId = r.id;
-        byId.set(r.id, hit);
+      else {
+        const key = `${b.method} ${b.url}`;
+        const group = available.get(key);
+        if (group) group.push(b);
+        else available.set(key, [b]);
+        for (const url of b.redirectChain) {
+          const alias = `${b.method} ${url}`;
+          redirects.set(alias, !redirects.has(alias) || redirects.get(alias) === key ? key : null);
+        }
       }
     }
+    /** @type {Map<string, number[]>} */
+    const pending = new Map();
+    for (const r of requests) {
+      if (r.id <= capture.afterRequestId || r.startedAt < capture.startedAt || r.error || r.status === null || SKIPPED_WEB_TYPES.has(r.type) || byId.has(r.id)) continue;
+      const exact = `${r.method} ${r.url}`;
+      const key = available.has(exact) ? exact : redirects.get(exact);
+      if (!key) continue;
+      const group = pending.get(key);
+      if (group) group.push(r.id);
+      else pending.set(key, [r.id]);
+    }
+    /** @type {Map<string, number>} */
+    const earliestPending = new Map();
+    for (const r of capture.inflight.values()) {
+      const key = `${r.method} ${r.url}`;
+      earliestPending.set(key, Math.min(earliestPending.get(key) ?? Infinity, r.seq));
+    }
+    for (const [key, ids] of pending) {
+      const bodies = available.get(key);
+      if (bodies?.length !== ids.length) continue;
+      for (const [i, id] of ids.entries()) {
+        if (bodies[i].seq >= (earliestPending.get(key) ?? Infinity)) break;
+        bodies[i].matchedId = id;
+        byId.set(id, bodies[i]);
+      }
+    }
+    for (const [id, body] of byId) if (body.evicted) byId.delete(id);
     return byId;
   }
 

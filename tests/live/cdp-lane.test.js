@@ -162,6 +162,89 @@ describe("background rendering", () => {
 });
 
 describe("network and evaluate", () => {
+  test("NET-E06 same endpoint across capture epochs", async () => {
+    const s = h.newSession();
+    await freshPage(h, s);
+    const fetchOne = async () => {
+      await h.ok("evaluate", { function: "async () => (await fetch('/other.html', {cache:'no-store'})).text()" }, s);
+      return (await h.ok("network_requests", { filter: "/other.html", types: ["xhr"] }, s)).requests[0].id;
+    };
+    const historical = await fetchOne();
+    await h.ok("network_requests", { captureBodies: true }, s);
+    const first = await fetchOne();
+    await h.ok("network_requests", { captureBodies: true }, s);
+    const expectBody = async (/** @type {number} */ id) => {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const r = await h.call("network_requests", { id, body: true }, s);
+        if (r.ok) return assert.match(r.request.body, /Other page/);
+        assert.equal(r.error.code, "BODY_UNAVAILABLE");
+        await sleep(50);
+      }
+      assert.fail(`no body for captured request ${id}`);
+    };
+    await expectBody(first);
+    assert.equal((await h.call("network_requests", { id: historical, body: true }, s)).error.code, "BODY_UNAVAILABLE");
+    await h.ok("network_requests", { captureBodies: false }, s);
+    const gap = await fetchOne();
+    await h.ok("network_requests", { captureBodies: true }, s);
+    await expectBody(await fetchOne());
+    for (const id of [first, gap]) assert.equal((await h.call("network_requests", { id, body: true }, s)).error.code, "BODY_UNAVAILABLE");
+  });
+
+  test("EVAL-E13 duplicate frame URLs and selectors round trip through both lanes", async () => {
+    const s = h.newSession();
+    const child = h.content("<button id='same'>child</button>");
+    await h.ok("navigate", { url: h.content("<button id='same'>main</button>") }, s);
+    await h.ok("evaluate", { arg: child, function: `async url => {
+      for (const name of ['discard', 'left', 'right']) {
+        const f = document.createElement('iframe'); f.name = name; f.src = url;
+        const loaded = new Promise(resolve => f.onload = resolve); document.body.append(f); await loaded;
+        if (name === 'discard') f.remove();
+      }
+    }` }, s);
+    const list = async (/** @type {string} */ lane) => (await h.ok("evaluate", { lane, frame: "all", function: "() => window.name || 'main'" }, s)).frames;
+    const dom = await list("dom");
+    const ids = (/** @type {{value: string, frameId: number}[]} */ frames) => Object.fromEntries(frames.map(f => [f.value, f.frameId]));
+    assert.deepEqual(Object.keys(ids(dom)).sort(), ["left", "main", "right"]);
+    for (const f of dom) {
+      for (const frame of [f.frameId, `f${f.frameId}`]) {
+        const r = await h.ok("evaluate", { lane: "cdp", frame, target: "#same", function: "el => [window.name || 'main', el.textContent]" }, s);
+        assert.deepEqual(r.value, [f.value, f.value === "main" ? "main" : "child"]);
+      }
+    }
+    assert.deepEqual(ids(await list("cdp")), ids(dom));
+    const byUrl = await h.ok("evaluate", { lane: "cdp", frame: child, target: "#same", function: "el => el.textContent" }, s);
+    assert.equal(byUrl.value, "child");
+    const missing = await h.call("evaluate", { lane: "cdp", frame: "no-such-frame", target: "#same", function: "el => el.textContent" }, s);
+    assert.equal(missing.error.code, "TARGET_NOT_FOUND");
+  });
+
+  test("DL-E01 real click downloads a fixture and returns its completed file", async () => {
+    const s = h.newSession();
+    await h.ok("navigate", { url: h.content('<a id="save" download="bctl-fixture.txt" href="data:text/plain,download-fixture">save</a>') }, s);
+    await h.ok("click", { target: "#save", lane: "cdp" }, s);
+    const { download } = await h.ok("downloads", { action: "wait", filter: "bctl-fixture.txt", timeout: 10 }, s);
+    assert.equal(download.state, "complete");
+    assert.equal(fs.readFileSync(download.filename, "utf8"), "download-fixture");
+    assert.equal((await h.ok("downloads", { action: "list", id: download.id }, s)).downloads[0].filename, download.filename);
+  });
+
+  test("CON-E01 / STO-E01 native console and HttpOnly cookie round trip", async () => {
+    const s = h.newSession();
+    await freshPage(h, s);
+    await h.ok("evaluate", { function: "() => console.info('fixture-message-104')" }, s);
+    const readLog = () => h.ok("console", { filter: "fixture-message-104", levels: ["info"] }, s);
+    assert.equal((await readLog()).total, 1);
+    await h.ok("console", { clear: true }, s);
+    assert.equal((await readLog()).total, 0);
+    const key = "fixture_http_only";
+    await h.ok("storage", { action: "set", key, value: { value: "private-fixture", httpOnly: true, path: "/" } }, s);
+    assert.equal((await h.ok("storage", { key }, s)).cookies[0].httpOnly, true);
+    assert.doesNotMatch((await h.ok("evaluate", { function: "() => document.cookie" }, s)).value, /fixture_http_only/);
+    await h.ok("storage", { action: "delete", key }, s);
+    assert.equal((await h.ok("storage", { key }, s)).count, 0);
+  });
+
   test("NET-E04 response bodies with captureBodies", async () => {
     const s = h.newSession();
     await freshPage(h, s);
@@ -272,8 +355,6 @@ return { url: popup.url(), pages: context.pages().length };`;
     await freshPage(h, s);
     await h.ok("run", { code: "state.n = 1; return 1;" }, s);
     await h.stopServiceWorker();
-    for (let i = 0; i < 350 && h.daemon.browsers.connected().length === 0; i++) await sleep(100);
-    await sleep(500);
     const r = await h.ok("run", { code: "return [state.n ?? null, page.url()];", timeout: 20 }, s);
     assert.equal(r.value[0], null);
     assert.match(r.value[1], /page\.html$/);
@@ -333,6 +414,27 @@ return { url: popup.url(), pages: context.pages().length };`;
     const next = await h.ok("run", { code: "return state.kept;" }, s);
     assert.equal(next.value, true);
     assert.deepEqual(next.console, ["uncaught: Error: late failure"]);
+  });
+
+  test("RUN-E11 an async error from one overlapping run does not fail the other", async () => {
+    const s = h.newSession();
+    await freshPage(h, s);
+    await h.ok("run", { code: "state.ready = false;" }, s);
+    const [failed, other] = await Promise.all([
+      h.call("run", { code: `
+        while (!state.ready) await new Promise(resolve => setTimeout(resolve, 10));
+        setTimeout(() => { state.fired = true; throw new Error("first call"); }, 0);
+        await new Promise(() => {});
+      `, timeout: 4 }, s),
+      h.call("run", { code: `
+        state.ready = true;
+        while (!state.fired) await new Promise(resolve => setTimeout(resolve, 10));
+        return "second call";
+      `, timeout: 4 }, s),
+    ]);
+    assert.equal(failed.error?.code, "EVAL_ERROR", JSON.stringify(failed));
+    assert.match(failed.error.message, /first call/);
+    assert.equal(other.value, "second call", JSON.stringify(other));
   });
 });
 
