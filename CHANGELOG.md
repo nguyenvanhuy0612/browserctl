@@ -27,17 +27,22 @@ Reload the extension after updating (`browserctl extension path`, then click **R
   CDP lane, unlimited output with a unified Web-types serializer (`Blob`, `ArrayBuffer`/`Uint8Array`,
   `FormData`, `Headers`, `URLSearchParams`, `Map`, `Set`, `Error` stack, full `Node` `outerHTML`),
   and transparent >16 MB IPC chunking.
+  CDP uses Chrome frame IDs in `frame: "all"` results and honors an explicit frame with a target.
 - **Upgraded `network_requests` and `wait_for`:** captures request bodies in the DOM lane without the
   debugger (`formData`, UTF-8, or binary `requestBodyBase64`); captures full unlimited response
   bodies (preserving binary payloads as `bodyBase64` and cross-origin OOPIF child sessions) with
   deterministic 1-to-1 FIFO correlation; filters across URL, method, type, headers, and bodies along
   with `types`, `status` (`401`, `"4xx"`), `since`, `limit` (`0` = unlimited), and `clear`.
+  Requests from before capture cannot claim a later body's ID association. Incomplete batches of
+  requests to the same endpoint return `BODY_UNAVAILABLE` rather than guessing.
   `wait_for` (and action `wait`) adds `network` (URL substring `/regex/` or `{url, method, status}`).
 - **Unlimited output and multi-agent tabs:** `maxChars: 0` on `snapshot`, `read`, and `get` (plus
   uncapped `get` `all: true` and `run` return values / console output); long string results from
   `evaluate` and `network_requests` stream as unescaped MCP text blocks; `tabs` `list` always lists
   every tab and `tabs` `new` accepts `select: false` so subagents sharing a session do not overwrite
   the current tab.
+  `run` preserves source line numbers on script errors and reports uncaught listener or route
+  errors without timing out and discarding session state.
 
 ## 1.0.3
 

@@ -220,7 +220,19 @@ describe("blocked pages", () => {
     const s = h.newSession();
     const tab = await freshPage(h, s);
     await h.ok("tabs", { action: "select", tab, focus: true }, s);
-    await h.call("navigate", { url: `${h.base}/early-alert.html` }, s);
+    // The alert deliberately prevents load completion. Start the navigation without waiting for load.
+    const ref = { instanceId: h.daemon.browsers.connected()[0].instanceId, tabId: tab };
+    const observer = h.daemon.observe(ref);
+    try {
+      const url = `${h.base}/early-alert.html`;
+      await h.daemon.linkOf(ref).request("tabs.navigate", { tabId: tab, url });
+      const committed = () => observer.events.some(e => e.name === "nav.committed" && e.data.url === url);
+      const deadline = Date.now() + 5000;
+      while (!committed() && Date.now() < deadline) await sleep(50);
+      assert.ok(committed(), "early-alert fixture committed in focused tab");
+    } finally {
+      observer.stop();
+    }
     const r = await h.call("snapshot", {}, s);
     assert.equal(r.error?.code, "TIMEOUT", JSON.stringify(r));
     assert.match(r.error.hint, /dialog only the user can answer/);

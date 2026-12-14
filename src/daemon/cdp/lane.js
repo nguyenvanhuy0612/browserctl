@@ -9,6 +9,7 @@ import { chromium } from "playwright-core";
 import { Daemon } from "../app.js";
 import { BctlError, toBctlError } from "../errors.js";
 import { REF, toSelector } from "../targets.js";
+import { tabKey } from "../sessions.js";
 import { evalRunnerSource } from "../tools/other-tools.js";
 import { Attachments } from "./attachments.js";
 import { NetworkCapture } from "./network-capture.js";
@@ -425,13 +426,14 @@ export class CdpLane {
    * Resolves a frame specifier (integer frameId, `"f2"`, or URL substring) to its Playwright Frame,
    * disambiguating duplicate iframe URLs (`about:blank`) via a temporary root marker when scriptable.
    * @param {TabRef} ref @param {import("playwright-core").Page} page @param {number | string | undefined} frameSpec
+   * @param {{frameId: number, url: string}[]} [knownFrames]
    */
-  async #resolvePlaywrightFrame(ref, page, frameSpec) {
+  async #resolvePlaywrightFrame(ref, page, frameSpec, knownFrames) {
     if (frameSpec === undefined || frameSpec === 0 || frameSpec === "f0") return page.mainFrame();
     const numericId =
       typeof frameSpec === "number" ? frameSpec : typeof frameSpec === "string" && /^f(\d+)$/.test(frameSpec) ? Number(frameSpec.slice(1)) : null;
     if (numericId !== null) {
-      const { frames } = await this.#daemon.linkOf(ref).request("dom.frames", { tabId: ref.tabId });
+      const frames = knownFrames ?? (await this.#daemon.linkOf(ref).request("dom.frames", { tabId: ref.tabId })).frames;
       const meta = (frames ?? []).find((/** @type {any} */ f) => f.frameId === numericId);
       if (!meta) throw new BctlError("REF_NOT_FOUND", `frame ${numericId} was not found`);
       let nonce = null;
@@ -445,9 +447,11 @@ export class CdpLane {
       } finally {
         if (nonce) await this.#daemon.dom(ref, "unmark", { nonce }, { frameId: numericId }).catch(() => {});
       }
-      const byUrl = page.frames().find((fr) => fr !== page.mainFrame() && fr.url() === meta.url) ?? page.frames().find((fr) => fr.url() === meta.url);
-      if (!byUrl) throw new BctlError("REF_NOT_FOUND", `frame ${numericId} (${meta.url ?? ""}) is not available in the debugger`);
-      return byUrl;
+      const candidates = page.frames().filter((fr) => fr !== page.mainFrame() && fr.url() === meta.url);
+      if (candidates.length !== 1 || frames.filter((/** @type {any} */ f) => f.url === meta.url).length !== 1) {
+        throw new BctlError("REF_NOT_FOUND", `frame ${numericId} (${meta.url ?? ""}) cannot be identified in the debugger`);
+      }
+      return candidates[0];
     }
     const needle = String(frameSpec);
     const hit = page.frames().find((fr) => fr.url().includes(needle));
@@ -458,11 +462,10 @@ export class CdpLane {
   /**
    * Evaluates `target` in the CDP lane, piercing closed shadow roots via CDP DOM search when
    * Playwright's CSS locator cannot see the isolated-world marker.
-   * @param {TabRef} ref @param {string} target @param {string} callExpr @param {(el: any) => any} onElement
+   * @param {TabRef} ref @param {string} target @param {string} callExpr @param {(el: any) => any} onElement @param {number} frameId
    */
-  async #evaluateTarget(ref, target, callExpr, onElement) {
+  async #evaluateTarget(ref, target, callExpr, onElement, frameId) {
     const state = this.#state(ref);
-    const frameId = Daemon.frameOf(target);
     const mark = await this.#daemon.retrying(() => this.#daemon.dom(ref, "mark", { target }, { frameId }), 5000);
     try {
       const page = await this.page(ref);
@@ -501,15 +504,22 @@ export class CdpLane {
       });
       if (opts.frame === "all") {
         const work = this.page(ref).then(async (page) => {
-          const all = page.frames();
+          const { frames: all } = await this.#daemon.linkOf(ref).request("dom.frames", { tabId: ref.tabId });
           /** @type {{frameId: number, url: string, value: any, type: string, truncated: false}[]} */
           const frames = [];
-          for (let i = 0; i < all.length; i++) {
+          for (const meta of all) {
+            let frame;
             try {
-              const r = /** @type {{value: any, type: string}} */ (await all[i].evaluate(`${call}(undefined)`));
-              frames.push({ frameId: i, url: all[i].url(), value: r.value, type: r.type, truncated: false });
-            } catch {
-              // detached or unscriptable frame
+              frame = await this.#resolvePlaywrightFrame(ref, page, meta.frameId, all);
+            } catch (error) {
+              if (toBctlError(error).code === "REF_NOT_FOUND") continue;
+              throw error;
+            }
+            try {
+              const r = /** @type {{value: any, type: string}} */ (await frame.evaluate(`${call}(undefined)`));
+              frames.push({ frameId: meta.frameId, url: frame.url(), value: r.value, type: r.type, truncated: false });
+            } catch (error) {
+              if (!frame.isDetached()) throw error;
             }
           }
           return { frames };
@@ -519,7 +529,7 @@ export class CdpLane {
       /** @type {any} */
       const onElement = new Function("__bctlElement", `return ${call}(__bctlElement);`);
       const work = target
-        ? this.#evaluateTarget(ref, target, call, onElement)
+        ? this.#evaluateTarget(ref, target, call, onElement, typeof opts.frame === "number" ? opts.frame : Daemon.frameOf(target))
         : this.page(ref).then(async (page) => {
             const pwFrame = await this.#resolvePlaywrightFrame(ref, page, opts.frame);
             return pwFrame.evaluate(`${call}(undefined)`);
@@ -638,11 +648,18 @@ export class CdpLane {
   /** @param {TabRef} ref @param {boolean} on */
   async captureBodies(ref, on) {
     const state = this.#state(ref);
-    if (on) {
-      state.network.prepare(ref.tabId);
+    if (!on) return state.network.forget(ref.tabId);
+    if (state.network.isCapturing(ref.tabId)) return;
+    state.network.prepare(ref.tabId);
+    try {
       await this.page(ref);
+      await state.network.enable(ref.tabId);
+      // Requests seen while attaching may have metadata but no CDP start event.
+      this.clearCapture(ref);
+    } catch (error) {
+      state.network.forget(ref.tabId);
+      throw error;
     }
-    await state.network.setCapture(ref.tabId, on);
   }
 
   /** @param {TabRef} ref */
@@ -652,7 +669,7 @@ export class CdpLane {
 
   /** @param {TabRef} ref */
   clearCapture(ref) {
-    this.#states.get(ref.instanceId)?.network.clear(ref.tabId);
+    this.#states.get(ref.instanceId)?.network.clear(ref.tabId, this.#daemon.requestSeq.get(tabKey(ref.instanceId, ref.tabId)) ?? 0);
   }
 
   /** @param {TabRef} ref @param {any[]} requests */

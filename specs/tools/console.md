@@ -69,6 +69,7 @@ Read or clear console logs, exceptions, resource load errors, and CSP violations
 
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
+| CON-E01 | live | log from a real page, filter and clear | expected message, empty after clear |
 | CON-U01 | unit | DOM-lane `console` with `levels` and `filter` (substring and `/regex/`) | exact filtered messages, `total`, `lane: "dom"` |
 | CON-U02 | unit | `clear: true` on a tab with DOM and CDP console messages | invokes `consoleClear`, clears CDP buffer, returns `cleared: true`, `messages: []`, `total: 0` |
 | CON-U03 | unit | CDP attached on tab with `cdp.log` and `cdp.console` entries merged with DOM entries; invalid `/regex/` in `filter` | `lane: "cdp"`, deduplicated merged messages sorted by timestamp/seq; invalid regex returns `INVALID_PARAMS` |

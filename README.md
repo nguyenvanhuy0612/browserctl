@@ -245,6 +245,13 @@ npm run typecheck
 npm run preflight      # every release gate; add -- --live for the live suites
 ```
 
+To test on installed Google Chrome instead of Chrome for Testing, set `BROWSERCTL_TEST_BROWSER`
+to its executable path. The harness installs the unpacked extension into a fresh temporary profile
+using Chrome's `Extensions.loadUnpacked` testing API over a private pipe. Browser sign-in and sync
+are disabled for that profile, and downloads go into its temporary test directory.
+The harness fails and closes the test browser if startup exceeds 18 seconds; individual tool
+requests time out after 25 seconds. These limits apply only to live tests, not to the installed MCP.
+
 The project is spec-first: every behaviour is specified in `specs/`, and every test carries the ID
 of the spec row it proves (`CLICK-E01`, or Playwright's own `CL-001`).
 

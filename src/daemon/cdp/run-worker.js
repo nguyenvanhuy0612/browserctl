@@ -1,7 +1,9 @@
 // @ts-check
+/// <reference lib="es2024.promise" />
 // Separate process for `run`: user code runs here, so a runaway script can be killed with SIGKILL
 // without touching the daemon (specs/tools/run.md). Connects its own Playwright to the daemon's
 // per-worker CDP relay; holds `state` across calls of one session.
+import { AsyncLocalStorage } from "node:async_hooks";
 import vm from "node:vm";
 import { chromium } from "playwright-core";
 
@@ -16,14 +18,6 @@ const connection = endpoint ? chromium.connectOverCDP(endpoint) : null;
 const between = [];
 const pushIdle = (/** @type {unknown[]} */ ...a) => between.push(a.map(String).join(" "));
 const idleConsole = { log: pushIdle, info: pushIdle, warn: pushIdle, error: pushIdle };
-
-// A listener user code left on `page` or `context` (for example `page.on("request", ...)`) runs on
-// a later CDP event; an uncaught throw or rejection there must not bring the worker down and lose
-// `state`. It is recorded as a console line so the next call sees it.
-/** @param {unknown} error */
-const strayError = (error) => between.push(`[uncaught] ${/** @type {any} */ (error)?.message ?? error}`);
-process.on("uncaughtException", strayError);
-process.on("unhandledRejection", strayError);
 
 /**
  * Finds the Playwright Page for a tab by its CDP target id.
@@ -113,6 +107,22 @@ export function serializeValue(v, stack = new Set(), memo = new Map()) {
 }
 
 if (connection) {
+  /** @typedef {(error: Error) => void} FailCall */
+  /** @type {AsyncLocalStorage<FailCall>} */
+  const origin = new AsyncLocalStorage();
+  /** @type {Set<FailCall>} */
+  const running = new Set();
+  /** @param {unknown} error */
+  function strayError(error) {
+    const owner = origin.getStore();
+    // Playwright may dispatch an earlier registration on its own connection's async context.
+    const fail = owner && running.has(owner) ? owner : running.size === 1 ? running.values().next().value : undefined;
+    if (fail) fail(new Error(`uncaught in a listener or route handler: ${error}`));
+    else between.push(`uncaught: ${error}`);
+  }
+  process.on("uncaughtException", strayError);
+  process.on("unhandledRejection", strayError);
+
   process.on("message", async (/** @type {any} */ message) => {
     const lines = between.splice(0);
     const capture = {
@@ -121,19 +131,29 @@ if (connection) {
       warn: (/** @type {unknown[]} */ ...a) => lines.push(a.map(String).join(" ")),
       error: (/** @type {unknown[]} */ ...a) => lines.push(a.map(String).join(" ")),
     };
-    try {
+    let active = capture;
+    const { promise: uncaught, reject: fail } = Promise.withResolvers();
+    const work = async () => {
       const browser = await connection;
       const context = browser.contexts()[0];
       const page = await pageOf(context, message.targetId);
-      const fn = new AsyncFunction("page", "context", "state", "console", `"use strict";\n${message.code}`);
-      let active = capture;
+      const fn = new AsyncFunction("page", "context", "state", "console", `"use strict";\n${message.code}\n//# sourceURL=browserctl-run.js`);
       const proxy = new Proxy(capture, { get: (_, k) => (/** @type {any} */ (active))[k] });
-      const value = await vm.runInNewContext("fn(page, context, state, console)", { fn, page, context, state, console: proxy, setTimeout, clearTimeout, URL, Buffer });
-      active = idleConsole;
+      return vm.runInNewContext("fn(page, context, state, console)", { fn, page, context, state, console: proxy, setTimeout, clearTimeout, URL, Buffer });
+    };
+    try {
+      running.add(fail);
+      const value = await Promise.race([origin.run(fail, work), uncaught]);
       process.send?.({ id: message.id, ok: true, value: serializeValue(value), console: lines });
     } catch (error) {
       const e = /** @type {any} */ (error);
-      process.send?.({ id: message.id, ok: false, error: `${e?.name ?? "Error"}: ${e?.message ?? e}`, console: lines });
+      // AsyncFunction adds two wrapper lines; the strict-mode directive adds one more.
+      const frame = /^\s+at .*?\bbrowserctl-run\.js:(\d+):\d+\)?$/m.exec(String(e?.stack ?? ""));
+      const where = frame ? ` (line ${Number(frame[1]) - 3} of code)` : "";
+      process.send?.({ id: message.id, ok: false, error: `${e?.name ?? "Error"}: ${e?.message ?? e}${where}`, console: lines });
+    } finally {
+      running.delete(fail);
+      active = idleConsole;
     }
   });
 }

@@ -299,8 +299,6 @@ describe("CDP lane lifecycle", () => {
     await freshPage(h, s);
     await h.ok("click", { target: "#native", lane: "cdp" }, s);
     await h.stopServiceWorker();
-    for (let i = 0; i < 350 && h.daemon.browsers.connected().length === 0; i++) await sleep(100);
-    await sleep(500);
     assert.equal(h.daemon.browsers.connected().length, 1);
     await h.ok("click", { target: "#native", lane: "cdp" }, s);
     assert.deepEqual(await pageLog(h, s), ["native trusted=true", "native trusted=true"]);

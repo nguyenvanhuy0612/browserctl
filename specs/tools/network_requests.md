@@ -35,9 +35,10 @@ response bodies), filter across them, or clear the tab's recorded requests.
    sessions, and pins the attachment until `captureBodies: false`, tab close/release, or session
    end. Bodies are kept for requests made while capture is on (including HTTP `4xx`/`5xx` responses;
    evicted only by the 100 MB per-tab cap), except images, media and fonts.
-3. CDP captured entries correlate deterministically with `webRequest` records in a single `O(N)`
-   FIFO pass by `(method, url / redirectChain)` (skipping in-flight requests with `status === null`),
-   so concurrent requests to the same endpoint map 1-to-1 without swapping bodies.
+3. Only requests started in the current capture epoch are eligible. Enabling capture again while
+   active does not move its boundary. Pair completed requests by final method and URL (both
+   streams follow redirects), in start order. If the number of unpaired requests and bodies
+   differs, return `BODY_UNAVAILABLE` rather than assigning a partial batch to the wrong ID.
 4. `id` with `body: true` returns valid UTF-8 text in `body` (`bodyTruncated: false`, `totalChars`),
    and preserves true binary payloads (`application/pdf`, `application/octet-stream`, protobuf, zip)
    intact in `bodyBase64` (`base64Encoded: true`, `byteLength`) without UTF-8 corruption. Missing
@@ -76,6 +77,10 @@ List/filter network requests (filter matches URL, method, type, headers, or body
 | NET-U02 | unit | `filter` (substring, stateless `/.../gi`, URL paths `/api/v1/` and `/users/id`), `types` + `filter`, `status` (exact, `4xx`, `5xx`), `since`, `limit` (`0` and positive), and `clear` | exact subset and `total` returned; `/gi` never drops consecutive matches; `clear` empties requests and captures |
 | NET-U03 | unit | CDP deterministic 1-to-1 correlation for concurrent POSTs to same URL, redirect chain, pre-existing and dynamic OOPIF child `sessionId`, `4xx`/`5xx` body kept, unlimited text body, and binary `bodyBase64` preserved | bodies never swapped; OOPIF and 4xx/5xx captured; binary bytes preserved intact |
 | NET-E01 | live | page making 3 fetches | listed with status, no debugger |
+| NET-E06 | live | same endpoint before capture, during capture, and after stop/start | each capture epoch returns only its own body; enabling an active capture preserves it |
+| NET-U04 | unit | two completed requests to one endpoint, second body arrives first | no premature assignment; both IDs receive their own body when available |
+| NET-U05 | unit | overlapping capture enables while the first enable fails | the second caller waits, retries setup and starts a fresh epoch |
+| NET-U06 | unit | eviction before first lookup, a later long poll and a redirect sharing the original URL | earlier loss does not block retained bodies; exact final URL takes precedence |
 | NET-E02 | live | `filter`, `types`, `status`, and `since` | correct subset |
 | NET-E03 | live | body without capture | `BODY_UNAVAILABLE` |
 | NET-S01 | site | Facebook after load, `limit: 5` | requests listed |

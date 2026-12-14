@@ -63,6 +63,7 @@ Read, set, delete, or clear Chrome cookies (including HttpOnly, Incognito, and p
 
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
+| STO-E01 | live | set, inspect and delete a fixture HttpOnly cookie | visible to the tool but not to page JS |
 | STO-U01 | unit | `get` with `url` without a tab, `set` with options object (`httpOnly`, `secure`), `delete`, and `clear` | wire methods `cookies.getAll`, `cookies.set`, `cookies.remove` called with exact params; `lane: "dom"` |
 | STO-U02 | unit | CHIPS `partitionKey` preserved on `get`/`clear`, Incognito `cookieStoreId` forwarded from tab, and browser-wide `get` without a tab or `url` | `storeId` and `partitionKey` forwarded accurately |
 | STO-U03 | unit | validation errors: `set`/`delete` without `key` or unknown action | returns `INVALID_PARAMS` for each |

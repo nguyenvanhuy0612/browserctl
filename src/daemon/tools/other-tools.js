@@ -256,7 +256,7 @@ async function evalCdpOnce(daemon, ref, p) {
     timeoutMs: p.timeout * 1000,
     arg: p.arg,
     hasArg,
-    frame: p.frame,
+    frame: p.target && p.frame !== undefined ? await resolveFrameId(daemon, ref, p) : p.frame,
   });
   if (p.frame === "all") return { lane: "cdp", frames: r.frames };
   return { lane: "cdp", value: r.value, truncated: false, type: r.type };
@@ -493,7 +493,7 @@ export const network_requests = {
   async handler(p, { daemon, session }) {
     const ref = await daemon.tab(session, p.tab);
     const cdpLane = daemon.cdp;
-    if (p.captureBodies !== undefined) await cdp(daemon).captureBodies(ref, p.captureBodies);
+    if (p.captureBodies !== undefined) await daemon.inTurn(ref, () => cdp(daemon).captureBodies(ref, p.captureBodies));
     const capturing = Boolean(cdpLane?.isCapturing(ref));
     const key = tabKey(ref.instanceId, ref.tabId);
     if (p.clear) {

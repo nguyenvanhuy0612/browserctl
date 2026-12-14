@@ -58,6 +58,7 @@ List, wait for, or cancel Chrome downloads without the debugger.
 
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
+| DL-E01 | live | click a download link, wait, then list by ID | completed file in the isolated download directory has the expected contents |
 | DL-U01 | unit | `list` with `filter` (substring and `/regex/`), `limit` (`0` and positive), and `browser` alias | exact filtered list, `total`, `lane: "dom"` |
 | DL-U02 | unit | `wait` ignores stale historical completed downloads, resolves on fresh/in-progress completion | stale historical entry ignored; returns `{ lane: "dom", download }` when active download finishes |
 | DL-U03 | unit | `wait` timeout and `cancel` action | `wait` timeout -> `TIMEOUT`; `cancel` calls `downloads.cancel` and returns `{ canceled: true, id }` |

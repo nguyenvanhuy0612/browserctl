@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { afterEach, test } from "node:test";
 import { CdpLane } from "../../src/daemon/cdp/lane.js";
+import { NetworkCapture } from "../../src/daemon/cdp/network-capture.js";
 import { connectFakeBrowser, sleep, startDaemon, until } from "./fake-browser.js";
 
 /** @type {(() => Promise<void> | void)[]} */
@@ -267,6 +268,74 @@ test("NET-U03 CDP deterministic correlation, pre-existing OOPIF child session, 4
   const completed = await d.call("network_requests", { id: 7, body: true });
   assert.equal(completed.ok, true);
   assert.equal(completed.request.body, '{"winner":"completed"}');
+});
+
+test("NET-U04 partial same-endpoint batch is unavailable until both bodies arrive", async () => {
+  const { d, b, tabId, cdpCalls } = await setupWithCdp((method, p) => method === "Network.getResponseBody" ? { body: p.requestId } : {});
+  await d.call("network_requests", { captureBodies: true });
+  const url = "https://app.test/repeated";
+  for (const id of ["first", "second"]) {
+    b.emit("net.request", { phase: "before", tabId, requestId: id, method: "GET", url, type: "xmlhttprequest", at: Date.now() });
+    b.emit("debugger.event", { tabId, method: "Network.requestWillBeSent", params: { requestId: id, request: { url, method: "GET" } } });
+    b.emit("net.request", { phase: "done", tabId, requestId: id, status: 200, at: Date.now() });
+  }
+  const finish = (/** @type {string} */ requestId) => b.emit("debugger.event", { tabId, method: "Network.loadingFinished", params: { requestId } });
+  finish("second");
+  await until(() => cdpCalls.some(c => c.method === "Network.getResponseBody"));
+  const get = (/** @type {number} */ id) => d.call("network_requests", { id, body: true });
+  assert.equal((await get(1)).error?.code, "BODY_UNAVAILABLE");
+  finish("first");
+  await until(() => cdpCalls.filter(c => c.method === "Network.getResponseBody").length === 2);
+  assert.equal((await get(2)).request.body, "second");
+  assert.equal((await get(1)).request.body, "first");
+});
+
+test("NET-U05 overlapping capture enables do not report success for a failed start", async () => {
+  let enables = 0;
+  const failure = new AbortController();
+  let armed = false;
+  const { d } = await setupWithCdp((method) => {
+    if (armed && method === "Network.enable" && ++enables === 1) {
+      return new Promise((_, reject) => failure.signal.addEventListener("abort", () => reject(new Error("capture setup failed")), { once: true }));
+    }
+    return {};
+  });
+  await d.call("network_requests", { captureBodies: true });
+  await d.call("network_requests", { captureBodies: false });
+  armed = true;
+  const first = d.call("network_requests", { captureBodies: true });
+  await until(() => enables === 1);
+  const second = d.daemon.call("network_requests", { captureBodies: true }, { sessionId: "unit", client: "unit" });
+  failure.abort();
+  assert.equal((await first).ok, false);
+  assert.equal((await second).ok, true);
+  assert.equal((await d.call("network_requests")).capturingBodies, true);
+  assert.equal(enables, 2);
+});
+
+test("NET-U06 eviction, redirects and later in-flight work do not hide retained bodies", async () => {
+  const capture = new NetworkCapture({
+    pin() {},
+    unpin() {},
+    async send(_tab, _session, method, params) {
+      assert.equal(method, "Network.getResponseBody");
+      assert.ok(params && "requestId" in params);
+      return { body: String(params.requestId) };
+    },
+  }, 8);
+  capture.prepare(1);
+  const a = "https://app.test/a", b = "https://app.test/b";
+  const start = (/** @type {string} */ id, /** @type {string} */ url, redirect = false) =>
+    capture.onEvent({ tabId: 1, method: "Network.requestWillBeSent", params: { requestId: id, request: { url, method: "GET" }, ...(redirect && { redirectResponse: {} }) } });
+  const finish = (/** @type {string} */ id) => capture.onEvent({ tabId: 1, method: "Network.loadingFinished", params: { requestId: id } });
+  start("old1", a); finish("old1");
+  start("new2", a); finish("new2");
+  start("new3", a); start("new3", b, true); finish("new3");
+  start("poll", b);
+  await new Promise(resolve => setImmediate(resolve));
+  const requests = [a, a, b, b].map((url, i) => ({ id: i + 1, method: "GET", url, startedAt: Date.now(), status: i === 3 ? null : 200 }));
+  const results = requests.map(entry => capture.responseBody(1, entry, { requests })?.body ?? null);
+  assert.deepEqual(results, [null, "new2", "new3", null]);
 });
 
 test("WAIT-U01 wait_for network (string and {url, method, status}) ignores pre-existing and preflight requests, resolves on new match", async () => {
