@@ -129,7 +129,7 @@ describe("navigate", () => {
   });
 });
 
-describe("wheel (scroll, trusted)", () => {
+describe("wheel (scroll, lane cdp)", () => {
   /** Records the last wheel event on `selector`. @param {ReturnType<typeof pwPage>} page @param {string} selector */
   const listenForWheelEvents = (page, selector) =>
     page.$eval(selector, (/** @type {Element} */ element) =>
@@ -143,7 +143,7 @@ describe("wheel (scroll, trusted)", () => {
       ),
     );
   /** @param {ReturnType<typeof pwPage>} page @param {object} params */
-  const wheel = (page, params) => h.ok("scroll", { ...params, trusted: true }, page.session);
+  const wheel = (page, params) => h.ok("scroll", { ...params, lane: "cdp" }, page.session);
   const NO_MODIFIERS = { deltaMode: 0, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };
   /** @param {ReturnType<typeof pwPage>} page @param {string} expression */
   const until = async (page, expression) => {
@@ -158,7 +158,7 @@ describe("wheel (scroll, trusted)", () => {
     await wheel(page, { direction: "down", amount: 100 });
     assert.equal(await until(page, "window.scrollY === 100"), true);
     assert.deepEqual(await page.evaluate("window.lastEvent"), { deltaX: 0, deltaY: 100, ...NO_MODIFIERS });
-    await h.ok("evaluate", { function: "() => { window.open(''); }", trusted: true }, page.session);
+    await h.ok("evaluate", { function: "() => { window.open(''); }", lane: "cdp" }, page.session);
     await wheel(page, { direction: "down", amount: 100 });
     assert.equal(await until(page, "window.scrollY === 200"), true);
   });

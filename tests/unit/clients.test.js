@@ -72,13 +72,13 @@ test("API-E02 / API-E03 MCP server starts the daemon and registers every tool; e
         child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
       });
     const init = /** @type {any} */ (await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } }));
-    assert.match(init.result.instructions, /trusted: true/);
+    assert.match(init.result.instructions, /lane: "auto"/);
     for (const word of [/label=/, /\btimeout\b/, /\bscroll\b/, /\bwait\b/, /\bget\b/, /pass tab/]) assert.match(init.result.instructions, word);
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const list = /** @type {any} */ (await rpc(2, "tools/list", {}));
-    assert.equal(list.result.tools.length, 19);
+    assert.equal(list.result.tools.length, 22);
     const budget = JSON.stringify(list.result.tools).length + init.result.instructions.length;
-    assert.ok(budget < 22_500, `agent reading budget: ${budget} chars`);
+    assert.ok(budget < 26_000, `agent reading budget: ${budget} chars`);
     const call = /** @type {any} */ (await rpc(3, "tools/call", { name: "click", arguments: { selector: "#x" } }));
     assert.equal(call.result.isError, true);
     assert.match(call.result.content[0].text, /INVALID_PARAMS/);
@@ -94,7 +94,7 @@ test("API-E02 / API-E03 MCP server starts the daemon and registers every tool; e
   }
 });
 
-test("API-U08 snapshot and read text follow the JSON as their own block, unescaped", async () => {
+test("API-U08 snapshot, read, and long evaluate text follow the JSON as their own block, unescaped", async () => {
   const { toolContent } = await import("../../src/mcp/content.js");
   const text = '- button "Save" [ref=e5]\n- link "Home"';
   for (const [tool, field] of [["snapshot", "snapshot"], ["read", "text"]]) {
@@ -103,6 +103,21 @@ test("API-U08 snapshot and read text follow the JSON as their own block, unescap
     assert.deepEqual(JSON.parse(blocks[0].text), { ok: true, url: "u" });
     assert.equal(blocks[1].text, text);
   }
+  const longEval = "line1\n" + "x".repeat(1005);
+  const evalLongBlocks = /** @type {{text: string}[]} */ (toolContent("evaluate", { ok: true, lane: "dom", value: longEval, type: "string", truncated: false }));
+  assert.equal(evalLongBlocks.length, 2);
+  assert.deepEqual(JSON.parse(evalLongBlocks[0].text), { ok: true, lane: "dom", type: "string", truncated: false });
+  assert.equal(evalLongBlocks[1].text, longEval);
+  const evalShortBlocks = /** @type {{text: string}[]} */ (toolContent("evaluate", { ok: true, lane: "dom", value: "short", type: "string", truncated: false }));
+  assert.equal(evalShortBlocks.length, 1);
+  assert.deepEqual(JSON.parse(evalShortBlocks[0].text), { ok: true, lane: "dom", value: "short", type: "string", truncated: false });
+  const longNetBody = '{"data":"' + "y".repeat(1005) + '"}';
+  const netLongBlocks = /** @type {{text: string}[]} */ (toolContent("network_requests", { ok: true, lane: "cdp", capturingBodies: true, request: { id: 1, body: longNetBody } }));
+  assert.equal(netLongBlocks.length, 2);
+  assert.deepEqual(JSON.parse(netLongBlocks[0].text), { ok: true, lane: "cdp", capturingBodies: true, request: { id: 1 } });
+  assert.equal(netLongBlocks[1].text, longNetBody);
+  const netShortBlocks = /** @type {{text: string}[]} */ (toolContent("network_requests", { ok: true, lane: "cdp", capturingBodies: true, request: { id: 1, body: "ok" } }));
+  assert.equal(netShortBlocks.length, 1);
   const click = /** @type {{text: string}[]} */ (toolContent("click", { ok: true, text: "kept" }));
   assert.deepEqual(click.map((b) => JSON.parse(b.text)), [{ ok: true, text: "kept" }]);
   assert.equal(toolContent("snapshot", { ok: false, error: { code: "NO_TAB" } }).length, 1);

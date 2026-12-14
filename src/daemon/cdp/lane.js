@@ -9,12 +9,12 @@ import { chromium } from "playwright-core";
 import { Daemon } from "../app.js";
 import { BctlError, toBctlError } from "../errors.js";
 import { REF, toSelector } from "../targets.js";
+import { evalRunnerSource } from "../tools/other-tools.js";
 import { Attachments } from "./attachments.js";
+import { NetworkCapture } from "./network-capture.js";
 import { CdpRelay } from "./relay.js";
 
 const WORKER = path.join(path.dirname(fileURLToPath(import.meta.url)), "run-worker.js");
-const BODY_LIMIT = 10 * 1024 * 1024;
-const TAB_BODY_LIMIT = 100 * 1024 * 1024;
 
 /** @typedef {import("../sessions.js").TabRef} TabRef */
 
@@ -26,13 +26,10 @@ const TAB_BODY_LIMIT = 100 * 1024 * 1024;
  *   browser: Promise<import("playwright-core").Browser>,
  *   pages: Map<number, import("playwright-core").Page>,
  *   claiming: Promise<unknown>,
- *   captures: Map<number, Capture>,
+ *   network: NetworkCapture,
+ *   console: Map<number, {seq: number, messages: {seq: number, level: string, text: string, url?: string, line?: number, at: number, source: string}[]}>,
+ *   initScripts: Set<number>,
  * }} BrowserState
- * @typedef {{
- *   bodies: {url: string, method: string, at: number, body: string, base64: boolean, size: number}[],
- *   bytes: number,
- *   inflight: Map<string, {url: string, method: string, at: number}>,
- * }} Capture
  * @typedef {{
  *   child: import("node:child_process").ChildProcess,
  *   ref: TabRef,
@@ -40,9 +37,6 @@ const TAB_BODY_LIMIT = 100 * 1024 * 1024;
  *   connected: (relay: CdpRelay) => void,
  * }} Worker
  */
-
-// Bodies not kept: binary files an agent reads through the page (specs/tools/network_requests.md).
-const SKIPPED_BODIES = new Set(["Image", "Media", "Font"]);
 
 /** Playwright's errors as public codes (specs/tools/click.md). @param {unknown} error */
 export function mapPlaywrightError(error) {
@@ -108,18 +102,35 @@ export class CdpLane {
         throw new Error("the daemon's own connection opens no tabs");
       },
     });
-    state = {
+    const network = new NetworkCapture(attachments);
+    /** @type {BrowserState} */
+    const created = {
       link,
       attachments,
       relay,
       browser: chromium.connectOverCDP(/** @type {any} */ (relay.transport()), { noDefaults: true }),
       pages: new Map(),
       claiming: Promise.resolve(),
-      captures: new Map(),
+      network,
+      console: new Map(),
+      initScripts: new Set(),
     };
-    link.on("debugger.event", (/** @type {any} */ e) => this.#onNetworkEvent(/** @type {BrowserState} */ (state), e));
-    this.#states.set(ref.instanceId, state);
-    return state;
+    state = created;
+    attachments.onReattach(async (tabId) => {
+      if (created.pages.has(tabId) || created.console.has(tabId)) {
+        await attachments.send(tabId, undefined, "Log.enable", {}).catch(() => {});
+      }
+      await network.restore(tabId);
+    });
+    link.on("debugger.event", (/** @type {any} */ e) => {
+      network.onEvent(e);
+      this.#onConsoleEvent(created, e);
+    });
+    link.on("tabs.removed", (/** @type {{tabId?: number}} */ e) => {
+      if (typeof e?.tabId === "number") this.#forgetTab(created, e.tabId);
+    });
+    this.#states.set(ref.instanceId, created);
+    return created;
   }
 
   /**
@@ -150,6 +161,7 @@ export class CdpLane {
       page.setDefaultTimeout(5000);
       page.on("close", () => state.pages.delete(ref.tabId));
       page.on("dialog", (dialog) => this.#answer(ref, dialog).catch(() => {}));
+      state.attachments.send(ref.tabId, undefined, "Log.enable", {}).catch(() => {});
       state.pages.set(ref.tabId, page);
       return page;
     };
@@ -369,25 +381,151 @@ export class CdpLane {
   }
 
   /**
-   * @param {TabRef} ref @param {string} fn @param {string | undefined} target
-   * @param {number} timeoutMs how long the code may run; Playwright's evaluate has no limit of its own
+   * Evaluates `callExpr` on a DOM element marked in the isolated world when standard CSS selectors
+   * cannot reach it (for example, an element inside a closed shadow root). Pierces closed shadow
+   * trees via CDP `DOM.performSearch` and resolves the Blink node into the frame's MAIN world.
+   * @param {BrowserState} state @param {TabRef} ref @param {string} nonce @param {string} callExpr
    */
-  async evaluate(ref, fn, target, timeoutMs) {
+  async #evalClosedShadowMark(state, ref, nonce, callExpr) {
+    const selector = `[data-bctl-target="${nonce}"]`;
+    await state.attachments.send(ref.tabId, undefined, "DOM.enable", {});
+    await state.attachments.send(ref.tabId, undefined, "DOM.getDocument", { depth: 0, pierce: true });
+    const { searchId, resultCount } = /** @type {{searchId: string, resultCount: number}} */ (
+      await state.attachments.send(ref.tabId, undefined, "DOM.performSearch", { query: selector, includeUserAgentShadowDOM: true })
+    );
     try {
-      // The agent's code, a function or an expression, is compiled at the top level of the source,
-      // so it sees the page's globals and none of this wrapper's names (specs/tools/evaluate.md).
-      const call = `((input) => async (element) => { const value = input(); return typeof value === "function" ? await value(element) : await value; })(() => (\n${fn}\n))`;
-      // Playwright runs a string as an expression and a Function as a function of the element.
-      /** @type {any} */
-      const onElement = new Function("__bctlElement", `return ${call}(__bctlElement);`);
-      const work = target ? this.#withTarget(ref, target, (l) => l.evaluate(onElement)).then((r) => r.result) : this.page(ref).then((page) => page.evaluate(`${call}(undefined)`));
+      if (!resultCount) throw new BctlError("REF_NOT_FOUND", "target element could not be found through the debugger");
+      const { nodeIds } = /** @type {{nodeIds: number[]}} */ (
+        await state.attachments.send(ref.tabId, undefined, "DOM.getSearchResults", { searchId, fromIndex: 0, toIndex: 1 })
+      );
+      if (!nodeIds?.length) throw new BctlError("REF_NOT_FOUND", "target element could not be resolved through the debugger");
+      const { object } = /** @type {{object: {objectId?: string}}} */ (
+        await state.attachments.send(ref.tabId, undefined, "DOM.resolveNode", { nodeId: nodeIds[0] })
+      );
+      if (!object?.objectId) throw new BctlError("REF_NOT_FOUND", "target element has no JavaScript wrapper");
+      const res = /** @type {any} */ (
+        await state.attachments.send(ref.tabId, undefined, "Runtime.callFunctionOn", {
+          objectId: object.objectId,
+          functionDeclaration: `async function() { this.removeAttribute("data-bctl-target"); return await (${callExpr})(this); }`,
+          awaitPromise: true,
+          returnByValue: true,
+        })
+      );
+      if (res?.exceptionDetails) {
+        const msg = String(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "evaluation failed").split("\n")[0];
+        throw new BctlError("EVAL_ERROR", msg);
+      }
+      return /** @type {{value: any, type: string}} */ (res?.result?.value ?? { value: null, type: "undefined" });
+    } finally {
+      await state.attachments.send(ref.tabId, undefined, "DOM.discardSearchResults", { searchId }).catch(() => {});
+    }
+  }
+
+  /**
+   * Resolves a frame specifier (integer frameId, `"f2"`, or URL substring) to its Playwright Frame,
+   * disambiguating duplicate iframe URLs (`about:blank`) via a temporary root marker when scriptable.
+   * @param {TabRef} ref @param {import("playwright-core").Page} page @param {number | string | undefined} frameSpec
+   */
+  async #resolvePlaywrightFrame(ref, page, frameSpec) {
+    if (frameSpec === undefined || frameSpec === 0 || frameSpec === "f0") return page.mainFrame();
+    const numericId =
+      typeof frameSpec === "number" ? frameSpec : typeof frameSpec === "string" && /^f(\d+)$/.test(frameSpec) ? Number(frameSpec.slice(1)) : null;
+    if (numericId !== null) {
+      const { frames } = await this.#daemon.linkOf(ref).request("dom.frames", { tabId: ref.tabId });
+      const meta = (frames ?? []).find((/** @type {any} */ f) => f.frameId === numericId);
+      if (!meta) throw new BctlError("REF_NOT_FOUND", `frame ${numericId} was not found`);
+      let nonce = null;
+      try {
+        nonce = (await this.#daemon.dom(ref, "mark", { target: ":root" }, { frameId: numericId })).nonce;
+        for (const fr of page.frames()) {
+          if ((await fr.locator(`[data-bctl-target="${nonce}"]`).count().catch(() => 0)) > 0) return fr;
+        }
+      } catch {
+        // fall back to URL match when frame is not scriptable by DOM runtime
+      } finally {
+        if (nonce) await this.#daemon.dom(ref, "unmark", { nonce }, { frameId: numericId }).catch(() => {});
+      }
+      const byUrl = page.frames().find((fr) => fr !== page.mainFrame() && fr.url() === meta.url) ?? page.frames().find((fr) => fr.url() === meta.url);
+      if (!byUrl) throw new BctlError("REF_NOT_FOUND", `frame ${numericId} (${meta.url ?? ""}) is not available in the debugger`);
+      return byUrl;
+    }
+    const needle = String(frameSpec);
+    const hit = page.frames().find((fr) => fr.url().includes(needle));
+    if (!hit) throw new BctlError("TARGET_NOT_FOUND", `no frame with URL matching "${needle}"`, { hint: 'Use frame: "all" to inspect all frames in this tab.' });
+    return hit;
+  }
+
+  /**
+   * Evaluates `target` in the CDP lane, piercing closed shadow roots via CDP DOM search when
+   * Playwright's CSS locator cannot see the isolated-world marker.
+   * @param {TabRef} ref @param {string} target @param {string} callExpr @param {(el: any) => any} onElement
+   */
+  async #evaluateTarget(ref, target, callExpr, onElement) {
+    const state = this.#state(ref);
+    const frameId = Daemon.frameOf(target);
+    const mark = await this.#daemon.retrying(() => this.#daemon.dom(ref, "mark", { target }, { frameId }), 5000);
+    try {
+      const page = await this.page(ref);
+      const selector = `[data-bctl-target="${mark.nonce}"]`;
+      for (const frame of page.frames()) {
+        const candidate = frame.locator(selector);
+        if ((await candidate.count().catch(() => 0)) > 0) {
+          return await candidate.evaluate(onElement);
+        }
+      }
+      return await this.#evalClosedShadowMark(state, ref, mark.nonce, callExpr);
+    } finally {
+      await this.#daemon.dom(ref, "unmark", { nonce: mark.nonce }, { frameId }).catch(() => {});
+    }
+  }
+
+  /**
+   * @param {TabRef} ref @param {string} fn @param {string | undefined} target
+   * @param {{timeoutMs?: number, arg?: unknown, hasArg?: boolean, frame?: number | string} | number} [options]
+   */
+  async evaluate(ref, fn, target, options = 30_000) {
+    const opts = typeof options === "number" ? { timeoutMs: options } : options;
+    const timeoutMs = opts.timeoutMs ?? 30_000;
+    const hasArg = Boolean(opts.hasArg);
+    const argLiteral = hasArg ? JSON.stringify(opts.arg) : "undefined";
+    try {
+      const call = `((input) => async (element) => {
+  const __bctlRun = ${evalRunnerSource()};
+  const { value: serialized, type } = await __bctlRun(input, element, element !== undefined, ${argLiteral}, ${hasArg});
+  return { value: serialized && typeof serialized === "object" && serialized.__type === "undefined" ? null : serialized, type };
+})(() => (\n${fn}\n))`;
       /** @type {NodeJS.Timeout | undefined} */
       let timer;
       const late = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new BctlError("TIMEOUT", `evaluate did not finish in ${timeoutMs / 1000} s`)), timeoutMs);
       });
-      const value = await Promise.race([work, late]).finally(() => clearTimeout(timer));
-      return { value: value === undefined ? null : value, type: value === null ? "null" : typeof value };
+      if (opts.frame === "all") {
+        const work = this.page(ref).then(async (page) => {
+          const all = page.frames();
+          /** @type {{frameId: number, url: string, value: any, type: string, truncated: false}[]} */
+          const frames = [];
+          for (let i = 0; i < all.length; i++) {
+            try {
+              const r = /** @type {{value: any, type: string}} */ (await all[i].evaluate(`${call}(undefined)`));
+              frames.push({ frameId: i, url: all[i].url(), value: r.value, type: r.type, truncated: false });
+            } catch {
+              // detached or unscriptable frame
+            }
+          }
+          return { frames };
+        });
+        return /** @type {any} */ (await Promise.race([work, late]).finally(() => clearTimeout(timer)));
+      }
+      /** @type {any} */
+      const onElement = new Function("__bctlElement", `return ${call}(__bctlElement);`);
+      const work = target
+        ? this.#evaluateTarget(ref, target, call, onElement)
+        : this.page(ref).then(async (page) => {
+            const pwFrame = await this.#resolvePlaywrightFrame(ref, page, opts.frame);
+            return pwFrame.evaluate(`${call}(undefined)`);
+          });
+      const r = /** @type {{value: any, type: string}} */ (await Promise.race([work, late]).finally(() => clearTimeout(timer)));
+      return { value: r.value, type: r.type };
     } catch (error) {
       const e = mapPlaywrightError(error);
       if (e.code === "INTERNAL_ERROR") throw new BctlError("EVAL_ERROR", String(/** @type {any} */ (error)?.message ?? error).split("\n")[0]);
@@ -395,76 +533,146 @@ export class CdpLane {
     }
   }
 
-  // ---------- response bodies ----------
+  /**
+   * Registers a persistent `document_start` script on an owned tab (scoped strictly to `ref.tabId`
+   * via CDP `addInitScript`, pinned until the tab is released/closed or the session ends).
+   * @param {TabRef} ref @param {string} fn @param {{arg?: unknown, hasArg?: boolean}} [options]
+   */
+  async addInitScript(ref, fn, { arg, hasArg = false } = {}) {
+    const state = this.#state(ref);
+    const argLiteral = hasArg ? JSON.stringify(arg) : "undefined";
+    const source = `((input, arg, hasArg) => {
+  const v = input();
+  return typeof v === "function" ? (hasArg ? v(arg) : v()) : v;
+})(() => (\n${fn}\n), ${argLiteral}, ${Boolean(hasArg)});`;
+    const page = await this.page(ref);
+    state.attachments.pin(ref.tabId, "init");
+    state.initScripts.add(ref.tabId);
+    await page.addInitScript({ content: source });
+  }
+
+  // ---------- console (CDP Runtime & Log) ----------
+
+  /** @param {TabRef} ref */
+  isAttached(ref) {
+    return Boolean(this.#states.get(ref.instanceId)?.attachments.isAttached(ref.tabId));
+  }
+
+  /** Ensures CDP Runtime and Log domains are enabled on `ref` so `console` can run on the CDP lane. @param {TabRef} ref */
+  async ensureConsole(ref) {
+    const state = this.#state(ref);
+    if (!state.console.has(ref.tabId)) state.console.set(ref.tabId, { seq: 0, messages: [] });
+    await state.attachments.enableRuntime(ref.tabId, undefined, {});
+    await state.attachments.send(ref.tabId, undefined, "Log.enable", {}).catch(() => {});
+  }
+
+  /** @param {TabRef} ref */
+  consoleMessages(ref) {
+    return [...(this.#states.get(ref.instanceId)?.console.get(ref.tabId)?.messages ?? [])];
+  }
+
+  /** @param {TabRef} ref */
+  clearConsole(ref) {
+    const bucket = this.#states.get(ref.instanceId)?.console.get(ref.tabId);
+    if (bucket) bucket.messages = [];
+  }
+
+  /** @param {BrowserState} state @param {{tabId: number, method: string, params: any}} e */
+  #onConsoleEvent(state, e) {
+    if (e.method !== "Runtime.consoleAPICalled" && e.method !== "Runtime.exceptionThrown" && e.method !== "Log.entryAdded") return;
+    let bucket = state.console.get(e.tabId);
+    if (!bucket) state.console.set(e.tabId, (bucket = { seq: 0, messages: [] }));
+    /** @type {{seq: number, level: string, text: string, url?: string, line?: number, at: number, source: string} | null} */
+    let entry = null;
+    if (e.method === "Runtime.consoleAPICalled") {
+      const rawType = String(e.params?.type ?? "log");
+      const level = rawType === "warning" ? "warn" : ["error", "warn", "info", "log", "debug"].includes(rawType) ? rawType : "log";
+      const args = Array.isArray(e.params?.args) ? e.params.args : [];
+      const text = args
+        .map((/** @type {any} */ a) => (a.value !== undefined ? String(a.value) : a.description !== undefined ? String(a.description) : String(a.type ?? "")))
+        .join(" ");
+      const frame = e.params?.stackTrace?.callFrames?.[0];
+      entry = {
+        seq: ++bucket.seq,
+        level,
+        text,
+        ...(frame?.url ? { url: String(frame.url) } : {}),
+        ...(typeof frame?.lineNumber === "number" ? { line: frame.lineNumber + 1 } : {}),
+        at: Date.now(),
+        source: "cdp.console",
+      };
+    } else if (e.method === "Runtime.exceptionThrown") {
+      const details = e.params?.exceptionDetails ?? {};
+      const text = String(details.exception?.description ?? details.text ?? "Uncaught exception");
+      entry = {
+        seq: ++bucket.seq,
+        level: "exception",
+        text,
+        ...(details.url ? { url: String(details.url) } : {}),
+        ...(typeof details.lineNumber === "number" ? { line: details.lineNumber + 1 } : {}),
+        at: Date.now(),
+        source: "cdp.exception",
+      };
+    } else if (e.method === "Log.entryAdded") {
+      const item = e.params?.entry ?? {};
+      const rawLevel = String(item.level ?? "info");
+      const level = rawLevel === "warning" ? "warn" : rawLevel === "verbose" ? "debug" : ["error", "warn", "info", "debug"].includes(rawLevel) ? rawLevel : "info";
+      entry = {
+        seq: ++bucket.seq,
+        level,
+        text: String(item.text ?? ""),
+        ...(item.url ? { url: String(item.url) } : {}),
+        ...(typeof item.lineNumber === "number" ? { line: item.lineNumber } : {}),
+        at: typeof item.timestamp === "number" ? Math.round(item.timestamp) : Date.now(),
+        source: "cdp.log",
+      };
+    }
+    if (entry) {
+      bucket.messages.push(entry);
+      if (bucket.messages.length > 500) bucket.messages.shift();
+    }
+  }
+
+  // ---------- response bodies (delegated to NetworkCapture) ----------
 
   /** @param {TabRef} ref @param {boolean} on */
   async captureBodies(ref, on) {
     const state = this.#state(ref);
     if (on) {
+      state.network.prepare(ref.tabId);
       await this.page(ref);
-      state.attachments.pin(ref.tabId, "network");
-      await state.attachments.send(ref.tabId, undefined, "Network.enable", {});
-      if (!state.captures.has(ref.tabId)) state.captures.set(ref.tabId, { bodies: [], bytes: 0, inflight: new Map() });
-    } else {
-      state.captures.delete(ref.tabId);
-      state.attachments.unpin(ref.tabId, "network");
     }
+    await state.network.setCapture(ref.tabId, on);
   }
 
   /** @param {TabRef} ref */
   isCapturing(ref) {
-    return this.#states.get(ref.instanceId)?.captures.has(ref.tabId) ?? false;
+    return this.#states.get(ref.instanceId)?.network.isCapturing(ref.tabId) ?? false;
   }
 
-  /**
-   * Keeps the body of each finished request of a capturing tab, except binary files; a failed
-   * request is forgotten (specs/tools/network_requests.md).
-   * @param {BrowserState} state @param {{tabId: number, sessionId?: string, method: string, params: any}} e
-   */
-  #onNetworkEvent(state, e) {
-    const capture = state.captures.get(e.tabId);
-    if (!capture || e.sessionId) return;
-    const { requestId } = e.params;
-    switch (e.method) {
-      case "Network.requestWillBeSent":
-        capture.inflight.set(requestId, { url: e.params.request.url, method: e.params.request.method, at: Date.now() });
-        return;
-      case "Network.responseReceived":
-        if (SKIPPED_BODIES.has(e.params.type)) capture.inflight.delete(requestId);
-        // a request sent before capture started: known from its response, method unknown
-        else if (!capture.inflight.has(requestId)) capture.inflight.set(requestId, { url: e.params.response.url, method: "", at: Date.now() });
-        return;
-      case "Network.loadingFailed":
-        capture.inflight.delete(requestId);
-        return;
-      case "Network.loadingFinished": {
-        const meta = capture.inflight.get(requestId);
-        capture.inflight.delete(requestId);
-        if (!meta) return;
-        state.attachments
-          .send(e.tabId, undefined, "Network.getResponseBody", { requestId })
-          .then((/** @type {any} */ r) => {
-            const size = r.body.length;
-            if (size > BODY_LIMIT) return;
-            capture.bodies.push({ url: meta.url, method: meta.method, at: meta.at, body: r.body, base64: r.base64Encoded, size });
-            capture.bytes += size;
-            while (capture.bytes > TAB_BODY_LIMIT && capture.bodies.length) capture.bytes -= /** @type {any} */ (capture.bodies.shift()).size;
-          })
-          .catch(() => {});
-      }
-    }
+  /** @param {TabRef} ref */
+  clearCapture(ref) {
+    this.#states.get(ref.instanceId)?.network.clear(ref.tabId);
   }
 
-  /** @param {TabRef} ref @param {{url: string, method: string, startedAt: number}} entry */
-  async responseBody(ref, entry) {
-    const capture = this.#states.get(ref.instanceId)?.captures.get(ref.tabId);
-    if (!capture) return null;
-    const matches = capture.bodies.filter((b) => b.url === entry.url && (!b.method || b.method === entry.method));
-    if (!matches.length) return null;
-    const best = matches.reduce((a, b) => (Math.abs(b.at - entry.startedAt) < Math.abs(a.at - entry.startedAt) ? b : a));
-    const text = best.base64 ? Buffer.from(best.body, "base64").toString("utf8") : best.body;
-    const truncated = text.length > 50_000;
-    return { body: truncated ? text.slice(0, 50_000) : text, bodyTruncated: truncated };
+  /** @param {TabRef} ref @param {any[]} requests */
+  correlateBodies(ref, requests) {
+    return this.#states.get(ref.instanceId)?.network.correlate(ref.tabId, requests) ?? new Map();
+  }
+
+  /** @param {TabRef} ref @param {any} rec */
+  decodedBodyText(ref, rec) {
+    return this.#states.get(ref.instanceId)?.network.decodedText(rec) ?? null;
+  }
+
+  /** @param {TabRef} ref @param {any} entry @param {any[]} [requests] */
+  capturedRecord(ref, entry, requests) {
+    return this.#states.get(ref.instanceId)?.network.capturedRecord(ref.tabId, entry, requests) ?? null;
+  }
+
+  /** @param {TabRef} ref @param {any} entry @param {{requests?: any[]}} [options] */
+  async responseBody(ref, entry, options = {}) {
+    return this.#states.get(ref.instanceId)?.network.responseBody(ref.tabId, entry, options) ?? null;
   }
 
   // ---------- run ----------
@@ -580,12 +788,26 @@ export class CdpLane {
     return this.#states.get(instanceId)?.attachments.list() ?? [];
   }
 
+  /** Drops all per-tab CDP caches (`pages`, `network` bodies, `console`, `initScripts`) and releases the relay. @param {BrowserState} state @param {number} tabId */
+  #forgetTab(state, tabId) {
+    state.pages.delete(tabId);
+    state.network.forget(tabId);
+    state.console.delete(tabId);
+    if (state.initScripts.delete(tabId)) state.attachments.unpin(tabId, "init");
+    state.relay.release(tabId);
+  }
+
+  /** @param {TabRef} ref */
+  forgetTab(ref) {
+    const state = this.#states.get(ref.instanceId);
+    if (state) this.#forgetTab(state, ref.tabId);
+  }
+
   /** @param {TabRef} ref */
   async detach(ref) {
     const state = this.#states.get(ref.instanceId);
     if (!state) return;
-    state.pages.delete(ref.tabId);
-    state.relay.release(ref.tabId);
+    this.#forgetTab(state, ref.tabId);
     await state.attachments.detach(ref.tabId);
   }
 

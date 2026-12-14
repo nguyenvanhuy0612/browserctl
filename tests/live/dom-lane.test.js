@@ -46,7 +46,7 @@ describe("tabs and navigate", () => {
     await h.ok("tabs", { action: "adopt", tab }, s);
     assert.ok((await h.ok("tabs", { action: "list" }, s)).tabs.some((/** @type {any} */ t) => t.tab === tab && t.mine));
     await h.ok("tabs", { action: "release", tab }, s);
-    const all = await h.ok("tabs", { action: "list", all: true }, s);
+    const all = await h.ok("tabs", { action: "list" }, s);
     const after = all.tabs.find((/** @type {any} */ t) => t.tab === tab);
     assert.ok(after, "still open");
     assert.equal(after.holder, null);
@@ -106,7 +106,7 @@ describe("tabs and navigate", () => {
     const kept = await freshPage(h, keeping);
     await h.endSession(closing);
     await h.endSession(keeping);
-    const open = (await h.ok("tabs", { action: "list", all: true }, h.newSession())).tabs.map((/** @type {any} */ t) => t.tab);
+    const open = (await h.ok("tabs", { action: "list" }, h.newSession())).tabs.map((/** @type {any} */ t) => t.tab);
     assert.ok(!open.includes(owned), "owned tab closed");
     assert.ok(open.includes(adopted), "adopted tab stays");
     assert.ok(open.includes(kept), "a session without the header keeps its tab");
@@ -127,7 +127,7 @@ describe("tabs and navigate", () => {
     const kept = await openTabThenExit({});
     let open = [];
     for (let i = 0; i < 20; i++) {
-      open = (await h.ok("tabs", { action: "list", all: true }, h.newSession())).tabs.map((/** @type {any} */ t) => t.tab);
+      open = (await h.ok("tabs", { action: "list" }, h.newSession())).tabs.map((/** @type {any} */ t) => t.tab);
       if (!open.includes(closed)) break;
       await sleep(100);
     }
@@ -225,7 +225,7 @@ describe("blocked pages", () => {
     assert.equal(r.error?.code, "TIMEOUT", JSON.stringify(r));
     assert.match(r.error.hint, /dialog only the user can answer/);
     await h.ok("tabs", { action: "close", tab }, s);
-    const open = (await h.ok("tabs", { action: "list", all: true }, s)).tabs.map((/** @type {any} */ t) => t.tab);
+    const open = (await h.ok("tabs", { action: "list" }, s)).tabs.map((/** @type {any} */ t) => t.tab);
     assert.ok(!open.includes(tab));
   });
 });
@@ -579,7 +579,7 @@ describe("acting", () => {
     assert.equal(third.outcome.dialogs[0].answer, false, "scope next reverts");
   });
 
-  test("CLICK-E10 window.open is blocked in the DOM lane and the hint says trusted", async () => {
+  test("CLICK-E10 window.open is blocked in the DOM lane and the hint says lane cdp", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     const r = await h.ok("click", { target: "#popup" }, s);
@@ -587,13 +587,13 @@ describe("acting", () => {
     assert.ok((await pageLog(h, s)).includes("popup=false"));
   });
 
-  test("HOV-E01 / HOV-E02 script menu opens, CSS :hover menu does not and hints trusted", async () => {
+  test("HOV-E01 / HOV-E02 script menu opens, CSS :hover menu does not and hints lane cdp", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     const js = await h.ok("hover", { target: "#jsmenu" }, s);
     assert.equal(js.outcome.domChanged, true);
     const css = await h.ok("hover", { target: "#hovermenu" }, s);
-    assert.match(css.hint ?? "", /trusted/);
+    assert.match(css.hint ?? "", /lane: "cdp"/);
   });
 
   test("TYPE-E01 / TYPE-E03 / DOM-E04 tracked input, contenteditable, submit", async () => {
@@ -836,14 +836,14 @@ describe("waiting and evaluate", () => {
   test("EVAL-E12 code still running after timeout is TIMEOUT naming evaluate, in both lanes", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    for (const trusted of [false, true]) {
+    for (const lane of ["dom", "cdp"]) {
       const started = Date.now();
-      const r = await h.call("evaluate", { function: "() => new Promise(() => {})", timeout: 1, trusted }, s);
+      const r = await h.call("evaluate", { function: "() => new Promise(() => {})", timeout: 1, lane }, s);
       const took = Date.now() - started;
-      assert.equal(r.error.code, "TIMEOUT", `trusted: ${trusted}`);
+      assert.equal(r.error.code, "TIMEOUT", `lane=${lane}`);
       assert.match(r.error.message, /evaluate .*1 s/);
       assert.ok(took < 3000, `took ${took} ms`);
-      assert.equal((await h.ok("evaluate", { function: "() => 1 + 1", trusted }, s)).value, 2);
+      assert.equal((await h.ok("evaluate", { function: "() => 1 + 1", lane }, s)).value, 2);
     }
   });
 
@@ -857,11 +857,9 @@ describe("waiting and evaluate", () => {
     const s = h.newSession();
     await freshPage(h, s);
     await h.ok("evaluate", { function: "() => { window.result = 'r'; window.value = 'v'; window.element = 'e'; window.mark = 'm'; window.input = 'i'; }" }, s);
-    for (const trusted of [false, true]) {
-      assert.deepEqual((await h.ok("evaluate", { function: "() => [result, value, element, mark, input]", trusted }, s)).value, ["r", "v", "e", "m", "i"]);
-      assert.deepEqual((await h.ok("evaluate", { function: "[result, value]", trusted }, s)).value, ["r", "v"]);
-      assert.equal((await h.ok("evaluate", { function: "(el) => [el.id, result]", target: "#native", trusted }, s)).value.join(), "native,r");
-    }
+    assert.deepEqual((await h.ok("evaluate", { function: "() => [result, value, element, mark, input]" }, s)).value, ["r", "v", "e", "m", "i"]);
+    assert.deepEqual((await h.ok("evaluate", { function: "[result, value]" }, s)).value, ["r", "v"]);
+    assert.equal((await h.ok("evaluate", { function: "(el) => [el.id, result]", target: "#native" }, s)).value.join(), "native,r");
   });
 
   test("NET-E01 / NET-E03 requests listed without the debugger; body needs capture", async () => {
@@ -869,7 +867,7 @@ describe("waiting and evaluate", () => {
     await freshPage(h, s);
     await h.ok("evaluate", { function: "async () => { await fetch('/other.html'); await fetch('/child.html'); return 1; }" }, s);
     await sleep(300);
-    const r = await h.ok("network_requests", { types: ["xhr"] }, s);
+    const r = await h.ok("network_requests", { filter: "xhr" }, s);
     assert.equal(r.lane, "dom");
     assert.deepEqual(r.requests.map((/** @type {any} */ q) => q.url.split("/").pop()).sort(), ["child.html", "other.html"]);
     assert.equal(r.requests[0].status, 200);

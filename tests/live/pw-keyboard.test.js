@@ -1,6 +1,6 @@
 // @ts-check
 // Playwright's keyboard cases adopted by ID (specs/tools/press_key.md), through press_key and
-// type with slowly, in the DOM lane and with trusted: true. Source: page-keyboard.spec.ts.
+// type with slowly, in the DOM lane and with lane: "cdp". Source: page-keyboard.spec.ts.
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, test } from "node:test";
 import { refIn, sleep, startHarness } from "./harness.js";
@@ -23,7 +23,7 @@ const open = (lane) => pwPage(h, h.newSession(), lane);
 /** keyboard.html's log of key events since the last read. @param {ReturnType<typeof pwPage>} page */
 const getResult = (page) => page.evaluate("getResult()");
 /** @param {ReturnType<typeof pwPage>} page @param {string} selector @param {string} text */
-const typeSlowly = (page, selector, text) => h.ok("type", { target: selector, text, slowly: true, ...(page.lane === "cdp" && { trusted: true }) }, page.session);
+const typeSlowly = (page, selector, text) => h.ok("type", { target: selector, text, slowly: true, lane: page.lane }, page.session);
 
 for (const lane of LANES) {
   describe(`keyboard, ${lane} lane`, () => {
@@ -158,8 +158,8 @@ describe("keyboard, CDP lane only", () => {
     await page.goto(`${PREFIX()}/input/textarea.html`);
     await typeSlowly(page, "textarea", "Hello World!");
     for (let i = 0; i < "World!".length; i++) await page.keyboard.press("ArrowLeft");
-    await h.ok("press_key", { key: "i", trusted: true }, page.session);
-    for (const ch of "nserted ") await h.ok("press_key", { key: ch === " " ? "Space" : ch, trusted: true }, page.session);
+    await h.ok("press_key", { key: "i", lane: "cdp" }, page.session);
+    for (const ch of "nserted ") await h.ok("press_key", { key: ch === " " ? "Space" : ch, lane: "cdp" }, page.session);
     assert.equal(await page.evaluate(() => document.querySelector("textarea")?.value), "Hello inserted World!");
     for (let i = 0; i < "inserted ".length; i++) await page.keyboard.press("Shift+ArrowLeft");
     await page.keyboard.press("Backspace");

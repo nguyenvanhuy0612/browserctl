@@ -18,7 +18,7 @@ both.
 | `target` | string | no | the page | ref or selector | read only this element |
 | `main` | boolean | no | `false` | not with `target` | read the main content only (`main`, `[role=main]`, or the largest `article`), without navigation and footers |
 | `offset` | integer | no | 0 | 0 or more | start at this character of the text |
-| `maxChars` | integer | no | 20000 | 1000 to 200000 | return at most this many characters |
+| `maxChars` | integer | no | 20000 | 0 or more (`0` = unlimited) | return at most this many characters |
 | `links` | boolean | no | `true` | | write links as `[text](url)` |
 | `tab` | integer | no | current tab | owned tab | which tab |
 
@@ -38,7 +38,8 @@ both.
    - links as `[text](url)`; images as `![alt]`; buttons and form fields as
      `[button "Save" e12]`, `[textbox "Email" e7: value]`, `[checkbox "Remember" e9: checked]`;
    - `pre` and `code` kept verbatim.
-3. Cut the text at `offset` and `offset + maxChars`, on a line boundary when one is within 200
+3. When `maxChars` is `0`, return the entire remaining text from `offset` with `nextOffset: null`.
+   Otherwise, cut the text at `offset` and `offset + maxChars`, on a line boundary when one is within 200
    characters. The same page gives the same text, so offsets are stable while the page does not
    change.
 
@@ -71,6 +72,7 @@ slices: pass nextOffset as offset to continue.
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
 | READ-U01 | unit | slicing at a line boundary; `nextOffset` null at the end | offsets |
+| READ-U02 | unit | `maxChars: 0` on a multi-line text | returns full remaining text from `offset`, `nextOffset: null` |
 | READ-E01 | live | article page, `main: true` | headings and paragraphs, no nav text |
 | READ-E02 | live | 300-row table | all rows across slices, header once per table |
 | READ-E03 | live | hidden and `display:none` text | absent |

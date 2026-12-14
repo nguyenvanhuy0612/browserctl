@@ -14,7 +14,7 @@ whatever has focus.
 | --- | --- | --- | --- | --- | --- |
 | `key` | string | yes | | a Playwright key name or chord (`Shift+Tab`, `Meta+A`, `ControlOrMeta+A`: Meta on macOS, Control elsewhere, as Playwright); single characters allowed | the key |
 | `target` | string | no | the focused element, else `body` | ref or selector | focus this first |
-| `trusted` | boolean | no | `false` | | CDP lane, real keyboard input |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"cdp"` runs on the CDP lane with real keyboard input |
 | `timeout` | number | no | 5 | 0 to 60 seconds | wait for the target to be actionable (`actions.md`) |
 | `wait` | object | no | none | one `wait_for` condition plus `timeout` | wait for it after the action settles (`actions.md`) |
 | `tab` | integer | no | current tab | owned tab | which tab |
@@ -47,7 +47,7 @@ names Playwright knows: `Ctrl` → `Control`, `Cmd` and `Command` → `Meta`, `O
    | arrows, `PageUp`/`PageDown`, `Home`/`End` outside text fields | scroll the page or the focused scroller |
 
    Other default actions (caret movement by arrows inside text, IME, browser shortcuts) are not
-   emulated; the hint for a key with no visible effect names `trusted: true`.
+   emulated; the hint for a key with no visible effect names `lane: "cdp"`.
 3. CDP lane: Playwright `keyboard.press`.
 4. Settle; return.
 
@@ -72,7 +72,7 @@ names Playwright knows: `Ctrl` → `Control`, `Cmd` and `Command` → `Meta`, `O
 
 ```text
 Press a key or chord (Enter, Escape, Tab, ArrowDown, Control+A) on target or on the focused
-element. Enter submits forms, Tab moves focus. trusted: true for keys a site handles only from
+element. Enter submits forms, Tab moves focus. lane: "cdp" for keys a site handles only from
 real keyboards.
 ```
 
@@ -82,7 +82,7 @@ real keyboards.
 | --- | --- | --- | --- |
 | KEY-U01 | unit | `Shift+Tab`, `Control+Shift+K`, `+`, `Shift++`, unknown `Foo` | parsed chords; `INVALID_PARAMS` |
 | KEY-U02 | unit | `Ctrl+Esc`, `Cmd+Up`, `Space`, `Shift++` | normalized chords `Control+Escape`, `Meta+ArrowUp`, `" "`, `Shift++` |
-| KEY-E07 | live | `Esc` and `Ctrl+a` with `trusted: true` | the modal closes; the field's text is selected (the CDP lane got the normalized names) |
+| KEY-E07 | live | `Esc` and `Ctrl+a` with `lane: "cdp"` | the modal closes; the field's text is selected (the CDP lane got the normalized names) |
 | KEY-E01 | live | Enter in a form input | submitted; `defaultAction: "submit"` |
 | KEY-E02 | live | Tab through three inputs | focus moves in order |
 | KEY-E03 | live | Escape closes a modal listening to `keydown` | modal gone |

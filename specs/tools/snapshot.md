@@ -18,8 +18,7 @@ long prose, but every fold says how much it hides and how to see it, and no ref 
 | `target` | string | no | whole page | ref or selector (`targets.md`) | snapshot only this subtree |
 | `depth` | integer | no | unlimited | 1 to 50 | cut the tree below this depth (Playwright's `depth`; how many nodes it removed is not known) |
 | `full` | boolean | no | `false` | | skip compaction and prose folding (facts and readiness still apply) |
-| `maxChars` | integer | no | 20000 | 1000 to 200000 | size budget of the whole snapshot (see step 6) |
-| `maxText` | integer | no | 2000 | 200 to 200000 | characters of prose kept per run of text blocks before it is folded (step 5) |
+| `maxChars` | integer | no | 20000 | 0 or more (`0` = unlimited) | size budget of the whole snapshot (see step 6) |
 | `tab` | integer | no | session's current tab | owned tab | which tab |
 
 ## Behaviour
@@ -115,21 +114,22 @@ long prose, but every fold says how much it hides and how to see it, and no ref 
        other (an unbroken run is the same-shape rule's case), keep the first 2; the rest become one line `(N more identical <role>, refs
        a..b; …)` where the third stood (Facebook's `blockquote "Facebook"` placeholders).
    - **Prose folding** runs at each level of the tree before the identical-sibling and same-shape
-     folds above (so a long article keeps its first `maxText` characters rather than 5 + 2
+     folds above (so a long article keeps its first 2,000 characters of prose rather than 5 + 2
      paragraphs). Prose is a `paragraph`, `text`, `blockquote`, `code`, `emphasis`,
      `strong`, `listitem`, `list`, `generic`, `group`, `deletion`, `insertion`, `subscript`,
      `superscript`, `time`, `mark`, `note`, `term` or `definition` node whose children are all
      prose (a fold line counts as prose), with nothing interactive below it and no
      `cursor=pointer` or `[modal]`. In each run of
-     prose siblings, the first `maxText` characters are kept (a node that crosses the limit is
+     prose siblings, the first 2,000 characters of prose are kept (a node that crosses the limit is
      entered; a text that crosses it is cut with `…`, keeping at least 100 characters, unless it is
      at most 40 characters over); the rest of the run
      becomes one line `- (+N chars in M blocks; read target=eX)`, where `eX` is the closest ancestor
      with a ref. Fold lines of the rules above are kept and do not end a run. Headings, links, buttons and
      fields are never folded and end a run, so a long
      email or article keeps its headings and the controls after the body.
-6. **Budget.** When the result is larger than `maxChars`, prose folding is repeated with a smaller
-   `maxText` (halved, down to 200). If it is still too large, the page becomes an outline: the
+6. **Budget.** When `maxChars` is `0`, no prose folding, outline collapse, or hard cut runs. Otherwise,
+   when the result is larger than `maxChars`, prose folding is repeated with a smaller internal prose
+   budget (`2000` halved, down to `200`). If it is still too large, the page becomes an outline: the
    largest subtrees that hold no heading, no `[modal]` line and no iframe anywhere inside (infoboxes, navboxes, reference
    lists, link-heavy paragraphs) and are at most half of `maxChars` (a bigger one is entered and
    its children are candidates: Hacker News is one table) are collapsed, biggest first, into one line under their own
@@ -208,7 +208,8 @@ says the page is not ready, snapshot again. Works in background tabs without the
 | SNAP-U13 | unit | table with 3 rows of 4 cells; list of 12 items; list of 3 | `[rows=3] [cols=4]`, `[items=12]`, none on the short list |
 | SNAP-U14 | unit | 30 paragraphs of 300 chars between two headings, then a button; one 5,000-char paragraph | headings and button kept; fold line with chars and the ancestor ref; long paragraph cut with `…` |
 | SNAP-U15 | unit | budget: page of 60 KB prose with 20 headings, `maxChars` 20000 | fits without a hard cut; every heading kept |
-| SNAP-U20 | unit | outline: a region holding a `[modal]` button and a region holding an iframe, over budget; 20 list items of 3 KB, `maxText` 2000 | neither region collapsed; the list keeps about 2,000 characters of prose |
+| SNAP-U20 | unit | outline: a region holding a `[modal]` button and a region holding an iframe, over budget; 20 list items of 3 KB (default internal prose budget 2000) | neither region collapsed; the list keeps about 2,000 characters of prose |
+| SNAP-U21 | unit | `maxChars: 0` (unlimited budget) on a large prose tree | no prose folded, no subtrees collapsed, no cut |
 | SNAP-U19 | unit | label echoes next to a searchbox, a spinbutton and a slider; a run of long `note` and `time` nodes | echoes dropped; the run folds as prose |
 | SNAP-U18 | unit | readiness with a page that stops answering after the first measurement | `ready: false`, `quiet: false`, the measured `readyState` (not a guessed one) |
 | SNAP-U17 | unit | 30 sections, each a heading, a 3 KB link-heavy paragraph and a 2 KB table, `maxChars` 20000 | all 30 headings kept; paragraphs and tables collapsed with their refs and `snapshot target=`; no hard cut; valid YAML |

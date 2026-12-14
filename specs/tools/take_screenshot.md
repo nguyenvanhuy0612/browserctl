@@ -15,6 +15,7 @@ Capture what the page looks like: the viewport, the full page, or one element.
 | `fullPage` | boolean | no | `false` | not with `target` | the whole scrollable page |
 | `format` | string | no | from `path`'s extension (`.png`; `.jpg`, `.jpeg`; any case, as Playwright), else `"jpeg"` | `"jpeg"`, `"png"` | jpeg at quality 80 keeps images small; given together with a `path` of the other extension → `INVALID_PARAMS` |
 | `path` | string | no | `~/.browserctl/out/<tab>-<time>.<ext>` | absolute path on the daemon's host | where to save |
+| `lane` | string | no | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `"auto"` uses DOM on rendered active viewports and falls back to CDP; `"dom"` forbids CDP; `"cdp"` forces CDP |
 | `tab` | integer | no | current tab | owned tab | which tab |
 
 ## Behaviour

@@ -73,10 +73,10 @@ try {
   // growing is what shows posts were loaded (measured: 1590 -> 8587 -> 13555 px).
   const height = "() => document.scrollingElement.scrollHeight";
   const first = (await call("evaluate", { function: height })).value;
-  const realScroll = await call("scroll", { direction: "down", amount: 4000, trusted: true });
+  const realScroll = await call("scroll", { direction: "down", amount: 4000, lane: "cdp" });
   await sleep(2500);
   const grown = (await call("evaluate", { function: height })).value - first;
-  check("SCR-S01 Facebook feed loads more with trusted scroll", realScroll.ok && realScroll.contentGrew && grown > 1000, { grownPx: grown, contentGrew: realScroll.contentGrew, lane: realScroll.lane, error: realScroll.error });
+  check("SCR-S01 Facebook feed loads more with cdp scroll", realScroll.ok && realScroll.contentGrew && grown > 1000, { grownPx: grown, contentGrew: realScroll.contentGrew, lane: realScroll.lane, error: realScroll.error });
 
   const shot = await call("take_screenshot", {});
   const shotBytes = shot.ok ? fs.statSync(shot.path).size : 0;

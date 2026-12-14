@@ -15,17 +15,17 @@ this tool is their only surface.
 | `action` | string | yes | | `"list"`, `"new"`, `"select"`, `"close"`, `"adopt"`, `"release"` | what to do |
 | `tab` | integer | for `select`, `close`, `adopt`, `release` | | a tab id from `list` | which tab |
 | `url` | string | no | `about:blank` | `new` only | page to open |
+| `select` | boolean | no | `true` | `new` only | make the opened tab current (pass `false` for subagents sharing a session) |
 | `focus` | boolean | no | `false` | `select` only | also bring the tab and its window to the front (changes what the user sees) |
 | `force` | boolean | no | `false` | `adopt` only | take a tab another session holds |
 | `browser` | string | no | the only connected browser | an alias from `list` (`chrome-1`) | which browser, when several are connected |
-| `all` | boolean | no | `false` | `list` only | list every tab, not only this session's and the active ones |
 
 ## Behaviour
 
 | Action | Effect |
 | --- | --- |
-| `list` | this session's tabs (marked `mine`, `current`), plus each window's active tab; with `all`, every tab, each with its holder |
-| `new` | open an inactive tab in the last focused normal window (no tab group); it becomes current; with `url`, wait for `DOMContentLoaded` (at most 10 s) |
+| `list` | every tab in connected browsers, each with `mine`, `current`, `active`, and `holder` (owner approved 2026-12-14: always returns all tabs so agents can inspect and `adopt` background tabs without an `all` flag) |
+| `new` | open an inactive tab in the last focused normal window (no tab group); it becomes current unless `select: false` (when a current tab already exists); with `url`, wait for `DOMContentLoaded` (at most 10 s) |
 | `select` | make an owned tab current; with `focus`, activate it and focus its window |
 | `close` | close an owned tab; if it was current, the session has no current tab |
 | `adopt` | take a free tab (or, with `force`, another session's) into this session, make it current |
@@ -63,3 +63,4 @@ one the user opened) so you can act on it. select with focus: true shows the tab
 | TABS-E04 | live | `adopt` another session's tab without and with `force` | `TAB_NOT_OWNED`, then taken |
 | TABS-E05 | live | `close` the current tab | `current: null`; next `click` → `NO_TAB` |
 | TABS-U03 | unit | two browsers connected, `new` without `browser` | `AMBIGUOUS_BROWSER` listing both aliases |
+| TABS-U04 | unit | `new` with `select: false` while a current tab exists; `close` and `release` clear per-tab daemon/CDP state | `current` stays on the first tab; closed/released tab state is purged |

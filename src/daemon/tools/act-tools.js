@@ -1,13 +1,14 @@
 // @ts-check
 // click, hover, type, fill_form, press_key, scroll, file_upload, handle_dialog
-// (specs/tools/*.md). DOM lane by default; `trusted` goes to the CDP lane.
+// (specs/tools/*.md). `lane` defaults to `"auto"` (DOM first, CDP fallback); `"dom"` forces DOM
+// without the debugger; `"cdp"` forces real input through the debugger.
 import fs from "node:fs";
 import path from "node:path";
 import { Daemon } from "../app.js";
 import { BctlError, toBctlError } from "../errors.js";
 import { charsOf, parseChord } from "../keys.js";
 import { afterWait } from "./read-tools.js";
-import { by, cdp, checkWait, noEffectHint, scrollMode, tab, target, timeout, trusted, waitCondition } from "./common.js";
+import { by, cdp, checkWait, lane, noEffectHint, scrollMode, shouldFallbackToCdp, tab, target, timeout, waitCondition } from "./common.js";
 
 /** @typedef {import("../sessions.js").TabRef} TabRef */
 
@@ -18,7 +19,7 @@ const hintOf = (hint, w) => w.hint ?? hint;
 export const click = {
   name: "click",
   description:
-    "Click an element (target: ref or locator). Works in background tabs. trusted: true sends real mouse input for sites that ignore synthetic clicks (shows Chrome's debugging bar). Returns the element hit and what changed (url, new tabs, dialogs, DOM).",
+    'Click an element (target: ref or locator). Works in background tabs. lane: "cdp" sends real mouse input for sites that ignore synthetic clicks or open window.open popups. Returns the element hit and what changed (url, new tabs, dialogs, DOM).',
   inputSchema: {
     type: "object",
     properties: {
@@ -29,7 +30,7 @@ export const click = {
       timeout,
       scroll: scrollMode,
       wait: waitCondition,
-      trusted,
+      lane,
       tab,
     },
     required: ["target"],
@@ -38,19 +39,25 @@ export const click = {
     checkWait(p.wait);
     const ref = await daemon.tab(session, p.tab);
     const frameId = Daemon.frameOf(p.target);
-    if (p.trusted) {
-      const { result, outcome } = await daemon.act(ref, () => cdp(daemon).click(ref, p));
-      const w = await afterWait(daemon, ref, p.wait);
+    const runCdp = async () => {
+      const { result, outcome, netBaseline } = await daemon.act(ref, () => cdp(daemon).click(ref, p));
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
       return { lane: "cdp", resolved: { by: by(p.target), ...result.resolved }, outcome, waited: w.waited, hint: hintOf(null, w) };
+    };
+    if (p.lane === "cdp") return runCdp();
+    try {
+      const { result, outcome, netBaseline } = await daemon.act(ref, () =>
+        daemon.retrying(
+          (attempt) => daemon.dom(ref, "click", { target: p.target, button: p.button, doubleClick: p.doubleClick, modifiers: p.modifiers, scroll: p.scroll, attempt }, { frameId }),
+          p.timeout * 1000,
+        ),
+      );
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
+      return { lane: "dom", resolved: { by: by(p.target), ...result.resolved }, outcome, waited: w.waited, hint: hintOf(w.waited?.ok ? null : noEffectHint(outcome, "click"), w) };
+    } catch (error) {
+      if (shouldFallbackToCdp(daemon, p.lane, toBctlError(error))) return runCdp();
+      throw error;
     }
-    const { result, outcome } = await daemon.act(ref, () =>
-      daemon.retrying(
-        (attempt) => daemon.dom(ref, "click", { target: p.target, button: p.button, doubleClick: p.doubleClick, modifiers: p.modifiers, scroll: p.scroll, attempt }, { frameId }),
-        p.timeout * 1000,
-      ),
-    );
-    const w = await afterWait(daemon, ref, p.wait);
-    return { lane: "dom", resolved: { by: by(p.target), ...result.resolved }, outcome, waited: w.waited, hint: hintOf(w.waited?.ok ? null : noEffectHint(outcome, "click"), w) };
   },
 };
 
@@ -58,22 +65,28 @@ export const click = {
 export const hover = {
   name: "hover",
   description:
-    "Hover over an element to open its menu or tooltip. Menus that open only through CSS :hover need trusted: true (real pointer; shows Chrome's debugging bar).",
-  inputSchema: { type: "object", properties: { target, timeout, scroll: scrollMode, wait: waitCondition, trusted, tab }, required: ["target"] },
+    'Hover over an element to open its menu or tooltip. Menus that open only through CSS :hover need lane: "cdp" (real pointer; shows Chrome\'s debugging bar).',
+  inputSchema: { type: "object", properties: { target, timeout, scroll: scrollMode, wait: waitCondition, lane, tab }, required: ["target"] },
   async handler(p, { daemon, session }) {
     checkWait(p.wait);
     const ref = await daemon.tab(session, p.tab);
-    if (p.trusted) {
-      const { result, outcome } = await daemon.act(ref, () => cdp(daemon).hover(ref, p));
-      const w = await afterWait(daemon, ref, p.wait);
+    const runCdp = async () => {
+      const { result, outcome, netBaseline } = await daemon.act(ref, () => cdp(daemon).hover(ref, p));
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
       return { lane: "cdp", resolved: { by: by(p.target), ...result.resolved }, outcome, waited: w.waited, hint: hintOf(null, w) };
+    };
+    if (p.lane === "cdp") return runCdp();
+    try {
+      const { result, outcome, netBaseline } = await daemon.act(ref, () =>
+        daemon.retrying((attempt) => daemon.dom(ref, "hover", { target: p.target, scroll: p.scroll, attempt }, { frameId: Daemon.frameOf(p.target) }), p.timeout * 1000),
+      );
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
+      const hint = !w.waited?.ok && noEffectHint(outcome, "hover") ? 'Nothing opened. Menus shown by CSS :hover need lane: "cdp".' : null;
+      return { lane: "dom", resolved: { by: by(p.target), ...result.resolved }, outcome, waited: w.waited, hint: hintOf(hint, w) };
+    } catch (error) {
+      if (shouldFallbackToCdp(daemon, p.lane, toBctlError(error))) return runCdp();
+      throw error;
     }
-    const { result, outcome } = await daemon.act(ref, () =>
-      daemon.retrying((attempt) => daemon.dom(ref, "hover", { target: p.target, scroll: p.scroll, attempt }, { frameId: Daemon.frameOf(p.target) }), p.timeout * 1000),
-    );
-    const w = await afterWait(daemon, ref, p.wait);
-    const hint = !w.waited?.ok && noEffectHint(outcome, "hover") ? "Nothing opened. Menus shown by CSS :hover need trusted: true." : null;
-    return { lane: "dom", resolved: { by: by(p.target), ...result.resolved }, outcome, waited: w.waited, hint: hintOf(hint, w) };
   },
 };
 
@@ -94,14 +107,14 @@ async function typedValue(daemon, ref, r, frameId) {
 }
 
 /**
- * Presses one key through the lane chosen by `trusted`.
+ * Presses one key on the requested lane (`useCdp`).
  * @param {Daemon} daemon
  * @param {TabRef} ref
- * @param {{key: string, target?: string, trusted?: boolean, timeout?: number}} p
+ * @param {{key: string, target?: string, useCdp?: boolean, timeout?: number}} p
  */
 async function pressKey(daemon, ref, p) {
   const { modifierKeys, key, chord } = parseChord(p.key);
-  if (p.trusted) return cdp(daemon).press(ref, { key: chord, target: p.target, timeout: p.timeout });
+  if (p.useCdp) return cdp(daemon).press(ref, { key: chord, target: p.target, timeout: p.timeout });
   return daemon.retrying(() => daemon.dom(ref, "press", { target: p.target, key, modifierKeys }, { frameId: Daemon.frameOf(p.target) }), (p.timeout ?? 5) * 1000);
 }
 
@@ -120,7 +133,7 @@ export const type = {
       timeout,
       scroll: scrollMode,
       wait: waitCondition,
-      trusted,
+      lane,
       tab,
     },
     required: ["target", "text"],
@@ -130,19 +143,29 @@ export const type = {
     const ref = await daemon.tab(session, p.tab);
     const frameId = Daemon.frameOf(p.target);
     const ms = p.timeout * 1000;
-    const { result, outcome } = await daemon.act(ref, async () => {
-      let r;
-      if (p.trusted) r = await cdp(daemon).type(ref, p);
-      else if (p.slowly) {
-        await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: p.target, value: "", scroll: p.scroll, attempt }, { frameId }), ms);
-        r = await daemon.dom(ref, "typeChars", { target: p.target, chars: charsOf(p.text) }, { frameId });
-      } else r = await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: p.target, value: p.text, scroll: p.scroll, attempt }, { frameId }), ms);
-      if (!p.trusted) r = { ...r, value: await typedValue(daemon, ref, r, frameId) };
-      if (p.submit) await pressKey(daemon, ref, { key: "Enter", target: p.target, trusted: p.trusted, timeout: p.timeout });
-      return r;
-    });
-    const w = await afterWait(daemon, ref, p.wait);
-    return { lane: p.trusted ? "cdp" : "dom", resolved: { by: by(p.target), ...result.resolved }, value: result.value, outcome, waited: w.waited, hint: w.hint };
+    /** @param {boolean} useCdp */
+    const execute = async (useCdp) => {
+      const { result, outcome, netBaseline } = await daemon.act(ref, async () => {
+        let r;
+        if (useCdp) r = await cdp(daemon).type(ref, p);
+        else if (p.slowly) {
+          await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: p.target, value: "", scroll: p.scroll, attempt }, { frameId }), ms);
+          r = await daemon.dom(ref, "typeChars", { target: p.target, chars: charsOf(p.text) }, { frameId });
+        } else r = await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: p.target, value: p.text, scroll: p.scroll, attempt }, { frameId }), ms);
+        if (!useCdp) r = { ...r, value: await typedValue(daemon, ref, r, frameId) };
+        if (p.submit) await pressKey(daemon, ref, { key: "Enter", target: p.target, useCdp, timeout: p.timeout });
+        return r;
+      });
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
+      return { lane: useCdp ? "cdp" : "dom", resolved: { by: by(p.target), ...result.resolved }, value: result.value, outcome, waited: w.waited, hint: w.hint };
+    };
+    if (p.lane === "cdp") return execute(true);
+    try {
+      return await execute(false);
+    } catch (error) {
+      if (shouldFallbackToCdp(daemon, p.lane, toBctlError(error))) return execute(true);
+      throw error;
+    }
   },
 };
 
@@ -171,7 +194,7 @@ export const fill_form = {
       timeout,
       scroll: scrollMode,
       wait: waitCondition,
-      trusted,
+      lane,
       tab,
     },
     required: ["fields"],
@@ -181,11 +204,12 @@ export const fill_form = {
     const ref = await daemon.tab(session, p.tab);
     const ms = p.timeout * 1000;
     const opts = { timeout: p.timeout, scroll: p.scroll };
+    const useCdp = p.lane === "cdp";
     /** @type {any[]} */
     const done = [];
     /** @type {{index: number, error: object} | null} */
     let failed = null;
-    const { outcome } = await daemon.act(ref, async () => {
+    const { outcome, netBaseline } = await daemon.act(ref, async () => {
       for (const [index, field] of p.fields.entries()) {
         const frameId = Daemon.frameOf(field.target);
         try {
@@ -195,7 +219,7 @@ export const fill_form = {
           if (kind === "checkable") {
             if (typeof value !== "boolean") throw new BctlError("INVALID_PARAMS", `field ${index}: ${field.target} is a checkbox, radio or switch; value must be true or false`);
             if (nativeRadio && checked && !value) throw new BctlError("INVALID_PARAMS", `field ${index}: ${field.target} is a radio button; it is unchecked by checking another one`);
-            r = p.trusted
+            r = useCdp
               ? await cdp(daemon).check(ref, field.target, value, { ...opts, control: viaControl })
               : await daemon.retrying((attempt) => daemon.dom(ref, "check", { target: field.target, checked: value, scroll: p.scroll, attempt }, { frameId }), ms);
           } else if (kind === "select") {
@@ -203,13 +227,13 @@ export const fill_form = {
               throw new BctlError("INVALID_PARAMS", `field ${index}: ${field.target} is a ${multiple ? "multiple " : ""}select; value must be ${multiple ? "a string or a list" : "a string"}`);
             }
             const values = Array.isArray(value) ? value : [value];
-            r = p.trusted
+            r = useCdp
               ? await cdp(daemon).select(ref, field.target, values, opts)
               : await daemon.retrying((attempt) => daemon.dom(ref, "select", { target: field.target, values, scroll: p.scroll, attempt }, { frameId }), ms);
           } else {
             if (typeof value === "boolean") throw new BctlError("INVALID_PARAMS", `field ${index}: ${field.target} is not a checkbox, radio or switch; true or false needs one`);
             if (typeof value !== "string") throw new BctlError("INVALID_PARAMS", `field ${index}: ${field.target} takes text; value must be a string`);
-            if (p.trusted) r = await cdp(daemon).type(ref, { target: field.target, text: value, ...opts });
+            if (useCdp) r = await cdp(daemon).type(ref, { target: field.target, text: value, ...opts });
             else {
               r = await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: field.target, value, scroll: p.scroll, attempt }, { frameId }), ms);
               r = { ...r, value: await typedValue(daemon, ref, r, frameId) };
@@ -222,8 +246,8 @@ export const fill_form = {
         }
       }
     });
-    const w = failed ? { waited: null, hint: null } : await afterWait(daemon, ref, p.wait);
-    return { lane: p.trusted ? "cdp" : "dom", fields: done, failed, outcome, waited: w.waited, hint: w.hint };
+    const w = failed ? { waited: null, hint: null } : await afterWait(daemon, ref, p.wait, { netBaseline });
+    return { lane: useCdp ? "cdp" : "dom", fields: done, failed, outcome, waited: w.waited, hint: w.hint };
   },
 };
 
@@ -231,7 +255,7 @@ export const fill_form = {
 export const press_key = {
   name: "press_key",
   description:
-    "Press a key or chord (Enter, Escape, Tab, ArrowDown, Control+A) on target or on the focused element. Enter submits forms, Tab moves focus. trusted: true for keys a site handles only from real keyboards.",
+    'Press a key or chord (Enter, Escape, Tab, ArrowDown, Control+A) on target or on the focused element. Enter submits forms, Tab moves focus. lane: "cdp" for keys a site handles only from real keyboards.',
   inputSchema: {
     type: "object",
     properties: {
@@ -239,7 +263,7 @@ export const press_key = {
       target: { ...target, description: "Optional: element to press on; default the focused one." },
       timeout,
       wait: waitCondition,
-      trusted,
+      lane,
       tab,
     },
     required: ["key"],
@@ -248,9 +272,19 @@ export const press_key = {
     parseChord(p.key);
     checkWait(p.wait);
     const ref = await daemon.tab(session, p.tab);
-    const { result, outcome } = await daemon.act(ref, () => pressKey(daemon, ref, p));
-    const w = await afterWait(daemon, ref, p.wait);
-    return { lane: p.trusted ? "cdp" : "dom", focused: result.focused ?? null, defaultAction: result.defaultAction ?? null, outcome, waited: w.waited, hint: w.hint };
+    /** @param {boolean} useCdp */
+    const execute = async (useCdp) => {
+      const { result, outcome, netBaseline } = await daemon.act(ref, () => pressKey(daemon, ref, { ...p, useCdp }));
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
+      return { lane: useCdp ? "cdp" : "dom", focused: result.focused ?? null, defaultAction: result.defaultAction ?? null, outcome, waited: w.waited, hint: w.hint };
+    };
+    if (p.lane === "cdp") return execute(true);
+    try {
+      return await execute(false);
+    } catch (error) {
+      if (shouldFallbackToCdp(daemon, p.lane, toBctlError(error))) return execute(true);
+      throw error;
+    }
   },
 };
 
@@ -258,7 +292,7 @@ export const press_key = {
 export const scroll = {
   name: "scroll",
   description:
-    "Scroll the page or a container (target), by direction and amount, or to: top | bottom; or bring target into view. Reports whether the end was reached and whether more content loaded. trusted: true uses real wheel input, needed for lazy loading in background tabs.",
+    'Scroll the page or a container (target), by direction and amount, or to: top | bottom; or bring target into view. Reports whether the end was reached and whether more content loaded. lane: "cdp" uses real wheel input, needed for lazy loading in background tabs.',
   inputSchema: {
     type: "object",
     properties: {
@@ -268,7 +302,7 @@ export const scroll = {
       target: { ...target, description: "A scrollable container, or an element to bring into view." },
       timeout,
       wait: waitCondition,
-      trusted,
+      lane,
       tab,
     },
   },
@@ -277,25 +311,31 @@ export const scroll = {
     checkWait(p.wait);
     const ref = await daemon.tab(session, p.tab);
     const frameId = Daemon.frameOf(p.target);
-    if (p.trusted) {
-      const { result, outcome } = await daemon.act(ref, () => cdp(daemon).wheel(ref, p));
-      const w = await afterWait(daemon, ref, p.wait);
+    const runCdp = async () => {
+      const { result, outcome, netBaseline } = await daemon.act(ref, () => cdp(daemon).wheel(ref, p));
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
       return { lane: "cdp", ...result, outcome, waited: w.waited, hint: w.hint };
+    };
+    if (p.lane === "cdp") return runCdp();
+    try {
+      const scrollArgs = { target: p.target, direction: p.direction, amount: p.amount, to: p.to };
+      const { result, outcome, netBaseline } = await daemon.act(ref, () =>
+        p.target ? daemon.retrying(() => daemon.dom(ref, "scroll", scrollArgs, { frameId }), p.timeout * 1000) : daemon.dom(ref, "scroll", scrollArgs, { frameId }),
+      );
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
+      if (result.intoView) return { lane: "dom", before: null, after: null, atEnd: false, contentGrew: false, intoView: result.intoView, outcome, waited: w.waited, hint: w.hint };
+      const metrics = await daemon.dom(ref, "scrollMetrics", { target: p.target }, { frameId });
+      const contentGrew = metrics.scrollHeight > result.scrollHeight;
+      const info = await daemon.dom(ref, "info");
+      const hint =
+        info.visibility === "hidden" && result.atEnd && !contentGrew
+          ? 'Background tabs do not render, so content that loads on scroll does not load here. Retry with lane: "cdp".'
+          : null;
+      return { lane: "dom", before: result.before, after: result.after, atEnd: result.atEnd && !contentGrew, contentGrew, outcome, waited: w.waited, hint: hintOf(hint, w) };
+    } catch (error) {
+      if (shouldFallbackToCdp(daemon, p.lane, toBctlError(error))) return runCdp();
+      throw error;
     }
-    const scrollArgs = { target: p.target, direction: p.direction, amount: p.amount, to: p.to };
-    const { result, outcome } = await daemon.act(ref, () =>
-      p.target ? daemon.retrying(() => daemon.dom(ref, "scroll", scrollArgs, { frameId }), p.timeout * 1000) : daemon.dom(ref, "scroll", scrollArgs, { frameId }),
-    );
-    const w = await afterWait(daemon, ref, p.wait);
-    if (result.intoView) return { lane: "dom", before: null, after: null, atEnd: false, contentGrew: false, intoView: result.intoView, outcome, waited: w.waited, hint: w.hint };
-    const metrics = await daemon.dom(ref, "scrollMetrics", { target: p.target }, { frameId });
-    const contentGrew = metrics.scrollHeight > result.scrollHeight;
-    const info = await daemon.dom(ref, "info");
-    const hint =
-      info.visibility === "hidden" && result.atEnd && !contentGrew
-        ? "Background tabs do not render, so content that loads on scroll does not load here. Retry with trusted: true."
-        : null;
-    return { lane: "dom", before: result.before, after: result.after, atEnd: result.atEnd && !contentGrew, contentGrew, outcome, waited: w.waited, hint: hintOf(hint, w) };
   },
 };
 
@@ -313,7 +353,7 @@ export const file_upload = {
   description: "Attach local files (absolute paths) to a file input or to the upload button that opens a file chooser. paths: [] clears it. Returns the files as the page sees them.",
   inputSchema: {
     type: "object",
-    properties: { target, paths: { type: "array", items: { type: "string", minLength: 1 } }, timeout, wait: waitCondition, tab },
+    properties: { target, paths: { type: "array", items: { type: "string", minLength: 1 } }, timeout, wait: waitCondition, lane, tab },
     required: ["target", "paths"],
   },
   async handler(p, { daemon, session }) {
@@ -334,11 +374,22 @@ export const file_upload = {
     }
     const ref = await daemon.tab(session, p.tab);
     const frameId = Daemon.frameOf(p.target);
+    const runCdp = async () => {
+      const { result, outcome, netBaseline } = await daemon.act(ref, () => cdp(daemon).upload(ref, p.target, p.paths, { timeout: p.timeout }));
+      const w = await afterWait(daemon, ref, p.wait, { netBaseline });
+      return { lane: "cdp", files: result.files, outcome, waited: w.waited, hint: w.hint };
+    };
+    if (p.lane === "cdp") return runCdp();
     const probe = await daemon.retrying(() => daemon.dom(ref, "findFileInput", { target: p.target }, { frameId }), p.timeout * 1000);
     if (!probe.found || total > DOM_LANE_UPLOAD_LIMIT) {
-      const { result, outcome } = await daemon.act(ref, () => cdp(daemon).upload(ref, p.target, p.paths, { timeout: p.timeout }));
-      const w = await afterWait(daemon, ref, p.wait);
-      return { lane: "cdp", files: result.files, outcome, waited: w.waited, hint: w.hint };
+      if (p.lane === "dom") {
+        throw new BctlError(
+          probe.found ? "INVALID_PARAMS" : "TARGET_NOT_EDITABLE",
+          probe.found ? "files over 25 MB require the CDP lane" : "target is not a file input (custom file choosers require the CDP lane)",
+          { hint: 'Use lane: "auto" or lane: "cdp".' },
+        );
+      }
+      return runCdp();
     }
     const payloads = files.map(({ file, stat }) => ({
       name: path.basename(file),
@@ -346,8 +397,8 @@ export const file_upload = {
       buffer: fs.readFileSync(file).toString("base64"),
       lastModifiedMs: stat.mtimeMs,
     }));
-    const { result, outcome } = await daemon.act(ref, () => daemon.dom(ref, "setFiles", { target: p.target, files: payloads }, { frameId, timeoutMs: 60_000 }));
-    const w = await afterWait(daemon, ref, p.wait);
+    const { result, outcome, netBaseline } = await daemon.act(ref, () => daemon.dom(ref, "setFiles", { target: p.target, files: payloads }, { frameId, timeoutMs: 60_000 }));
+    const w = await afterWait(daemon, ref, p.wait, { netBaseline });
     return { lane: "dom", files: result.files, outcome, waited: w.waited, hint: w.hint };
   },
 };

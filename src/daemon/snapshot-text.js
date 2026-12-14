@@ -143,8 +143,10 @@ function compactNodes(nodes, stats, parentRef) {
   }
   dropLabelEchoes(flat);
   // prose first, so a long article keeps its first maxText characters rather than 5 + 2 paragraphs
-  const prose = foldProse(flat, stats.maxText, stats, parentRef, false);
-  flat.splice(0, flat.length, ...prose);
+  if (stats.maxText > 0) {
+    const prose = foldProse(flat, stats.maxText, stats, parentRef, false);
+    flat.splice(0, flat.length, ...prose);
+  }
   /** @param {Node[]} hidden @param {string} what */
   const foldLine = (hidden, what) => {
     stats.folded += hidden.length;
@@ -304,12 +306,17 @@ export function compact(text, maxText = 2000) {
  * @param {string} text @param {{full?: boolean, maxChars: number, maxText: number}} options
  */
 export function fit(text, { full = false, maxChars, maxText }) {
+  const unlimitedChars = maxChars === 0;
   let out = { text, folded: 0, textFolded: 0 };
   let collapsed = 0;
-  if (!full) {
-    for (let budget = maxText; ; budget = Math.max(200, Math.floor(budget / 2))) {
-      out = compact(text, budget);
-      if (out.text.length <= maxChars || budget <= 200) break;
+  if (!full && !unlimitedChars) {
+    if (maxText === 0) {
+      out = compact(text, 0);
+    } else {
+      for (let budget = maxText; ; budget = Math.max(200, Math.floor(budget / 2))) {
+        out = compact(text, budget);
+        if (out.text.length <= maxChars || budget <= 200) break;
+      }
     }
     if (out.text.length > maxChars) {
       const roots = parse(out.text);
@@ -317,7 +324,7 @@ export function fit(text, { full = false, maxChars, maxText }) {
       out.text = render(roots);
     }
   }
-  const cutResult = cut(out.text, maxChars);
+  const cutResult = unlimitedChars ? { text: out.text, cutChars: 0 } : cut(out.text, maxChars);
   return { text: cutResult.text, folded: out.folded, textFolded: out.textFolded, collapsed, cutChars: cutResult.cutChars };
 }
 
@@ -641,7 +648,7 @@ export function nestFrames(text, frames, unread = new Set()) {
  * @param {number} maxChars
  */
 export function cut(text, maxChars) {
-  if (text.length <= maxChars) return { text, cutChars: 0 };
+  if (maxChars === 0 || text.length <= maxChars) return { text, cutChars: 0 };
   /** @param {number} n */
   const marker = (n) => `\n- (${n} more characters; raise maxChars, snapshot a part with target, or read for the text)`;
   // the cut line counts toward maxChars too

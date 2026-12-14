@@ -5,7 +5,9 @@ import { configure, connect, connectionState, emit, reconnect } from "./connecti
 import * as debuggerRelay from "./debugger.js";
 import { forwardDiagnostics, guarded, readDiagnostics } from "./diag.js";
 import * as dom from "./dom.js";
+import * as downloads from "./downloads.js";
 import * as events from "./events.js";
+import * as storage from "./storage.js";
 import * as tabs from "./tabs.js";
 
 async function identity() {
@@ -60,6 +62,11 @@ configure(
     "dom.frames": dom.frames,
     "dom.capture": dom.capture,
     "eval.user": dom.evaluate,
+    "cookies.getAll": storage.cookiesGetAll,
+    "cookies.set": storage.cookiesSet,
+    "cookies.remove": storage.cookiesRemove,
+    "downloads.list": downloads.list,
+    "downloads.cancel": downloads.cancel,
     "debugger.attach": debuggerRelay.attach,
     "debugger.detach": debuggerRelay.detach,
     "debugger.send": debuggerRelay.send,
@@ -93,6 +100,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 debuggerRelay.listen();
 dom.listen();
+downloads.listen();
 events.listen();
 chrome.alarms.create("bctl.reconnect", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(guarded("alarm", () => connect()));

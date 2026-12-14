@@ -56,7 +56,7 @@ answer given. To accept a dismissed confirm, call this and repeat the action.
 | DLG-E02 | live | `accept: true`, then the same click | `answer: true`; `scope: "next"` reverts after |
 | DLG-E03 | live | `prompt` with `promptText` | page receives the text |
 | DLG-E04 | live | policy survives a navigation in the tab | re-armed |
-| DLG-E05 | live | DOM-lane click on a link away from a page with a `beforeunload` handler, after one `trusted` click | the link's page loads; `urlChanged` |
+| DLG-E05 | live | DOM-lane click on a link away from a page with a `beforeunload` handler, after one `lane: "cdp"` click | the link's page loads; `urlChanged` |
 | DLG-E06 | live | `confirm` in a tab the agent does not own | real dialog shown, shim inert |
 | DI-005..DI-008, DI-010, DI-011 | live | Playwright dialog cases, with the answer set in advance by `handle_dialog` | both lanes |
 | DLG-E07 | live | playwright-mcp `dialogs.spec.ts` "alert dialog", "two alert dialogs", "confirm dialog (true)", "confirm dialog (false)", "prompt dialog", each opened by a click | each dialog in `outcome.dialogs` with its message and the answer given; the page sees the answer |

@@ -19,6 +19,20 @@ export function toolContent(tool, result) {
       { type: "text", text },
     ];
   }
+  if (result.ok && tool === "evaluate" && typeof result.value === "string" && result.value.length > 1000) {
+    const { value, ...rest } = result;
+    return [
+      { type: "text", text: JSON.stringify(rest) },
+      { type: "text", text: value },
+    ];
+  }
+  if (result.ok && tool === "network_requests" && result.request && typeof result.request.body === "string" && result.request.body.length > 1000) {
+    const { body, ...reqRest } = result.request;
+    return [
+      { type: "text", text: JSON.stringify({ ...result, request: reqRest }) },
+      { type: "text", text: body },
+    ];
+  }
   /** @type {({type: "text", text: string} | {type: "image", data: string, mimeType: string})[]} */
   const content = [{ type: "text", text: JSON.stringify(result) }];
   if (result.ok && tool === "take_screenshot" && result.path) {

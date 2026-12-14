@@ -30,13 +30,19 @@ test("TGT-U03 friendly locator forms become Playwright selectors, also inside ch
 
 test("ACT-U01 wait needs exactly one condition; timeout and scroll are bounded", () => {
   assert.throws(() => checkWait({ text: "a", url: "b" }), /exactly one/);
+  assert.throws(() => checkWait({ text: "a", network: "/api" }), /exactly one/);
   assert.throws(() => checkWait({ timeout: 3 }), /exactly one/);
   assert.doesNotThrow(() => checkWait({ text: "a" }));
+  assert.doesNotThrow(() => checkWait({ network: "/api" }));
+  assert.doesNotThrow(() => checkWait({ network: { url: "/api", method: "POST", status: "2xx" } }));
+  assert.throws(() => checkWait({ network: {} }), /at least one/);
+  assert.throws(() => checkWait({ network: { bogus: "x" } }), /unknown property/);
   assert.doesNotThrow(() => checkWait(undefined));
   const registry = new Registry(tools);
   const bad = [
     { target: "e1", timeout: 61 },
     { target: "e1", scroll: "top" },
+    { target: "e1", lane: "invalid" },
     { target: "e1", wait: { text: "x", bogus: 1 } },
     { target: "e1", wait: { text: "" } },
   ];
@@ -44,9 +50,13 @@ test("ACT-U01 wait needs exactly one condition; timeout and scroll are bounded",
   const ok = /** @type {any} */ (registry.validate("click", { target: "label=Email", wait: { text: "Saved" } }));
   assert.equal(ok.timeout, 5);
   assert.equal(ok.scroll, "auto");
+  assert.equal(ok.lane, "auto");
   assert.equal(ok.wait.timeout, 10);
-  for (const name of ["click", "hover", "type", "fill_form", "press_key", "scroll", "file_upload", "navigate"]) {
+  for (const name of ["click", "hover", "type", "fill_form", "press_key", "scroll", "file_upload", "navigate", "evaluate"]) {
     assert.ok(registry.get(name).inputSchema.properties.wait, `${name} has wait`);
+  }
+  for (const name of ["click", "hover", "type", "fill_form", "press_key", "scroll", "file_upload", "take_screenshot", "evaluate", "console"]) {
+    assert.ok(registry.get(name).inputSchema.properties.lane, `${name} has lane`);
   }
 });
 
@@ -58,4 +68,30 @@ test("GET-U01 name is required for attribute and property, refused otherwise", a
   const base = { target: "e1", all: false, maxChars: 5000, timeout: 5 };
   await assert.rejects(get.handler({ ...base, what: "attribute" }, { daemon, session }), (/** @type {any} */ e) => e.code === "INVALID_PARAMS");
   await assert.rejects(get.handler({ ...base, what: "text", name: "href" }, { daemon, session }), (/** @type {any} */ e) => e.code === "INVALID_PARAMS");
+});
+
+test("GET-U02 maxChars: 0 and all: true are accepted and forwarded unlimited", async () => {
+  const registry = new Registry(tools);
+  const validated = /** @type {any} */ (registry.validate("get", { target: "css=li", all: true, maxChars: 0 }));
+  assert.equal(validated.maxChars, 0);
+  const get = tools.find((t) => t.name === "get");
+  assert.ok(get);
+  /** @type {any} */
+  let seenArgs = null;
+  const items = Array.from({ length: 120 }, (_, i) => ({ resolved: { ref: `e${i + 1}`, role: "listitem", name: `item ${i}` }, value: "x".repeat(6000), cut: 0 }));
+  const daemon = /** @type {any} */ ({
+    async tab() { return { instanceId: "i", tabId: 1 }; },
+    async retrying(/** @type {() => any} */ fn) { return fn(); },
+    async dom(/** @type {any} */ _ref, /** @type {string} */ _op, /** @type {any} */ args) {
+      seenArgs = args;
+      return { count: items.length, items };
+    },
+  });
+  const res = /** @type {any} */ (await get.handler(validated, { daemon, session: /** @type {any} */ ({}) }));
+  assert.equal(seenArgs.all, true);
+  assert.equal(seenArgs.maxChars, 0);
+  assert.equal(res.count, 120);
+  assert.equal(res.items.length, 120);
+  assert.equal(res.items[0].cut, 0);
+  assert.equal(res.items[0].value.length, 6000);
 });

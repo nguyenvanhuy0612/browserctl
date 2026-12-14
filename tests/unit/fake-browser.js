@@ -108,9 +108,26 @@ export async function connectFakeBrowser(port, { instanceId = "fake-1", name = "
     "ext.info": () => ({ userScripts }),
     "debugger.list": () => ({ tabIds: [] }),
     "debugger.detach": () => ({}),
+    "cookies.getAll": () => ({ cookies: [] }),
+    "cookies.set": (params) => ({ cookie: { ...params } }),
+    "cookies.remove": ({ url, name }) => ({ removed: true, details: { url, name } }),
+    "downloads.list": () => ({ downloads: [] }),
+    "downloads.cancel": ({ id }) => ({ id, canceled: true }),
+    "downloads.erase": ({ id }) => ({ erased: id !== undefined ? [id] : [] }),
     "dom.call": ({ tabId, op, allFrames }) => {
       const tab = browser.tabs.find((t) => t.tabId === tabId);
-      const result = op === "info" ? { ok: true, url: tab?.url, title: tab?.title, mutations: 0 } : op === "dialogLog" ? { ok: true, dialogs: [] } : { ok: true };
+      const result =
+        op === "info"
+          ? { ok: true, url: tab?.url, title: tab?.title, mutations: 0 }
+          : op === "dialogLog"
+            ? { ok: true, dialogs: [] }
+            : op === "consoleLog"
+              ? { ok: true, messages: [] }
+              : op === "consoleClear"
+                ? { ok: true, cleared: true }
+                : op === "storageOp"
+                  ? { ok: true, entries: [], count: 0 }
+                  : { ok: true };
       return allFrames ? { frames: [{ frameId: 0, result }] } : result;
     },
     ...handlers,

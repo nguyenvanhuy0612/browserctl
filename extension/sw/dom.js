@@ -7,6 +7,7 @@ import { guarded, note } from "./diag.js";
 const RUNTIME_FILES = ["generated/pw-injected.js", "runtime/runtime.js"];
 const CAPTURE_SPACING_MS = 550;
 const REF_HIGH_KEY = "bctl.refHigh";
+const CHUNK_SIZE = 16 * 1024 * 1024;
 
 /**
  * Each tab's highest ref number, so a new document numbers its refs after the last one's
@@ -139,23 +140,53 @@ export function userScriptsAvailable() {
   }
 }
 
-/** @param {{tabId: number, frameId?: number, code: string}} params */
-export async function evaluate({ tabId, frameId, code }) {
+/**
+ * Runs a code string in the page's `"MAIN"` world via `chrome.userScripts.execute`
+ * (bypasses page CSP, never throws into the extension Errors page).
+ * @param {number} tabId @param {number} frameId @param {string} code
+ * @returns {Promise<{ok: true, value: any} | {ok: false, code: string, message: string}>}
+ */
+async function execInMain(tabId, frameId, code) {
   if (!userScriptsAvailable()) {
     throw Object.assign(new Error("chrome.userScripts is unavailable: turn on 'Allow User Scripts' in the extension's details"), {
       code: "USER_SCRIPTS_OFF",
     });
   }
+  const [result] = await /** @type {any} */ (chrome.userScripts).execute({
+    target: { tabId, frameIds: [frameId] },
+    world: "MAIN",
+    injectImmediately: true,
+    js: [{ code }],
+  });
+  if (result?.error) return { ok: false, code: "EVAL_ERROR", message: String(result.error) };
+  return { ok: true, value: result?.result };
+}
+
+/** @param {{tabId: number, frameId?: number, code: string}} params */
+export async function evaluate({ tabId, frameId = 0, code }) {
   try {
-    const [result] = await /** @type {any} */ (chrome.userScripts).execute({
-      target: { tabId, frameIds: [frameId ?? 0] },
-      world: "MAIN",
-      injectImmediately: true,
-      js: [{ code }],
-    });
-    if (result?.error) return { ok: false, code: "EVAL_ERROR", message: String(result.error) };
-    return { ok: true, value: result?.result };
+    const answer = await execInMain(tabId, frameId, code);
+    if (!answer.ok) return { ok: false, code: answer.code, message: answer.message };
+    const raw = answer.value;
+    if (raw && typeof raw === "object" && raw.__bctlChunked === true && typeof raw.id === "string" && typeof raw.length === "number") {
+      /** @type {string[]} */
+      const parts = [];
+      try {
+        for (let offset = 0; offset < raw.length; offset += CHUNK_SIZE) {
+          const readCode = `((id, s, e) => (globalThis.__bctlChunks && globalThis.__bctlChunks[id] || "").slice(s, e))(${JSON.stringify(raw.id)}, ${offset}, ${offset + CHUNK_SIZE})`;
+          const slice = await execInMain(tabId, frameId, readCode);
+          if (!slice.ok) return { ok: false, code: slice.code, message: slice.message };
+          parts.push(String(slice.value ?? ""));
+        }
+      } finally {
+        const cleanCode = `((id) => { if (globalThis.__bctlChunks) delete globalThis.__bctlChunks[id]; })(${JSON.stringify(raw.id)})`;
+        await execInMain(tabId, frameId, cleanCode).catch(() => {});
+      }
+      return { ok: true, value: JSON.parse(parts.join("")) };
+    }
+    return { ok: true, value: answer.value };
   } catch (error) {
+    if (/** @type {any} */ (error)?.code === "USER_SCRIPTS_OFF") throw error;
     throw scriptingError(error);
   }
 }

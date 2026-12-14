@@ -61,13 +61,13 @@ Depends on: `architecture.md`
   so each `outcome` describes its own action. Reading tools do not wait. A tab is not taken in the
   middle of an action: `adopt` with `force` waits for the action in flight to end, at most 5 s,
   then takes the tab.
-- Each session has one current tab; tools default to it. `tabs({action: "new"})` and
+- Each session has one current tab; tools default to it. `tabs({action: "new"})` (unless `select: false` when a current tab is already set) and
   `tabs({action: "select"})` change it.
 - One MCP server process is one session, and agents that share it (subagents of one client) share
   its current tab: a call without `tab` from one agent acts on the tab another agent last opened
   or selected (measured 2026-11-21: a second agent's `navigate` moved the first agent's page). No
   per-agent identity reaches the server, so the agents keep apart themselves: the MCP instructions
-  tell each agent to open its own tab and pass `tab` on every call, and every result of a call that
+  tell each agent to open its own tab (`tabs({action: "new", select: false})`) and pass `tab` on every call, and every result of a call that
   acted on a tab names it (`tab`, `interface.md`), so a change of tab is visible.
 - New tabs are created with `active: false` in the browser's last focused normal window, next to
   the user's tabs and not in a tab group (the owner dropped grouping on 2026-11-14: groups moved the
@@ -120,7 +120,7 @@ Depends on: `architecture.md`
 | SES-E02 | live | daemon killed with an attached tab, restarted | on reconnect the stale attachment is detached |
 | SES-E03 | live | CDP call, then 30 s idle | detached; bar gone within 6 s more |
 | SES-E04 | live | session created with `X-Browserctl-Close-Tabs: 1` owns one tab and adopted another, then ends | the owned tab is closed, the adopted one stays open; a session without the header keeps its tab |
-| SES-S01 | manual | owner's Chrome: Cancel on the bar | `DEBUGGER_CANCELED` on the next trusted call |
+| SES-S01 | manual | owner's Chrome: Cancel on the bar | `DEBUGGER_CANCELED` on the next `lane: "cdp"` call |
 
 ## Edge cases left out
 

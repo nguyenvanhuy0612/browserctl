@@ -19,9 +19,11 @@ It ships as an MCP server, a CLI and a local HTTP API, all backed by one daemon.
   export, no separate browser to log into.
 - **Out of your way.** The agent opens its own tabs in the background; your active tab and window
   never change unless the agent is asked to show you something.
-- **Quiet by default.** Snapshots, clicks, typing, forms, scrolling and JavaScript run without the
-  debugging bar. Real input (`trusted: true`) and Playwright scripts (`run`) use the debugger on
-  demand.
+- **Quiet by default, automatic fallback when needed.** Snapshots, clicks, typing, forms, scrolling,
+  console, cookies, downloads and JavaScript run in the DOM lane without the debugging bar, and
+  automatically fall back to the CDP lane when a task requires it (`lane: "auto"`). Pass
+  `lane: "cdp"` for real hardware input (`isTrusted: true`) or `lane: "dom"` to forbid the
+  debugger.
 - **Built for agents.** Compact accessibility snapshots with stable element refs, Playwright
   locators everywhere, one-call act-then-wait, and every result says what changed: URL, new tabs,
   dialogs, DOM.
@@ -95,13 +97,16 @@ The MCP server starts the daemon on `127.0.0.1:8765` when it is not running. Ask
 | `fill_form` | Set several fields at once: text, checkboxes, radios, switches, selects |
 | `press_key` | Press a key or chord, on an element or the focused one |
 | `scroll` | Scroll the page or a container, or bring an element into view |
-| `wait_for` | Wait for text, an element state, a URL or a time |
+| `wait_for` | Wait for text, an element state, a URL, a network request or a time |
 | `take_screenshot` | Viewport, full page or one element, saved to a file |
 | `file_upload` | Attach files to a file input or a custom upload button |
 | `handle_dialog` | Choose how `alert`, `confirm` and `prompt` are answered |
-| `evaluate` | Run JavaScript in the page |
-| `run` | Run Playwright code against the tab (drag, coordinates, routes, cookies, emulation) |
-| `network_requests` | The tab's requests, with response bodies on demand |
+| `evaluate` | Run JavaScript in any frame (or at `document_start` with `init: true`) |
+| `run` | Run Playwright code or raw CDP (`context.newCDPSession(page)`) against the tab |
+| `network_requests` | Inspect/filter requests, request payloads and full response bodies |
+| `console` | Read or clear console logs, exceptions, resource errors and CSP violations |
+| `storage` | Read, set, delete or clear Chrome cookies (including `HttpOnly` and CHIPS) |
+| `downloads` | List, wait for or cancel Chrome downloads |
 
 Every parameter is documented in [docs/TOOLS.md](docs/TOOLS.md).
 
@@ -128,9 +133,11 @@ Scripts     ─┘          sessions, tab ownership,          DOM lane: Playwrig
 - **DOM lane (default).** Playwright's injected page script runs inside the extension, in an
   isolated world. It resolves locators, checks that elements are visible, enabled and not covered,
   and dispatches the same event sequence a user would produce. No debugger, no bar.
-- **CDP lane (on demand).** With `trusted: true`, for `run`, for background screenshots and for
-  response bodies, the extension attaches `chrome.debugger` and the daemon drives the tab with
-  `playwright-core`. Input is real (`isTrusted`), and the debugger detaches after 30 idle seconds.
+- **CDP lane (on demand or automatic fallback).** With `lane: "cdp"`, for `run`, or when `lane:
+  "auto"` falls back (background screenshots, custom file choosers, `userScripts` off, closed shadow
+  roots in `evaluate`, response bodies), the extension attaches `chrome.debugger` and the daemon
+  drives the tab with `playwright-core`. Input is real (`isTrusted`), and the debugger detaches
+  after 30 idle seconds.
 - **Sessions.** Each agent gets its own session and its own tabs; another session's tab is refused
   unless explicitly adopted. Several agents can share one browser.
 
@@ -203,9 +210,9 @@ hint, when present, names the next call to make.
 | Symptom | What to do |
 | --- | --- |
 | `NO_BROWSER` | The extension is not connected: check that it is loaded and enabled, then call `status`. |
-| `USER_SCRIPTS_OFF` | Turn on **Allow User Scripts** in the extension's details, or pass `trusted: true`. |
+| `USER_SCRIPTS_OFF` | Turn on **Allow User Scripts** in the extension's details, or use `lane: "auto"` / `lane: "cdp"`. |
 | `EXTENSION_OUTDATED` | Run `browserctl extension path`, then click **Reload** on the extension in `chrome://extensions`. |
-| `DEBUGGER_CANCELED` | Someone pressed Cancel on the debugging bar. Calls without `trusted` still work; `status({allowDebugger: true})` re-enables the debugger. |
+| `DEBUGGER_CANCELED` | Someone pressed Cancel on the debugging bar. Calls with `lane: "dom"` still work; `status({allowDebugger: true})` re-enables the debugger. |
 
 ## Development
 

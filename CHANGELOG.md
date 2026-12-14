@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.0.4
+
+Reload the extension after updating (`browserctl extension path`, then click **Reload** in
+`chrome://extensions`): it speaks wire protocol 3, and the daemon refuses an older extension with
+`EXTENSION_OUTDATED`.
+
+- **Unified `lane` parameter (`"auto" | "dom" | "cdp"`, default `"auto"`).** Replaces `trusted:
+  boolean` across `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`,
+  `take_screenshot`, `evaluate`, and `console`. `"auto"` runs in the DOM lane first (no debugging
+  bar) and automatically falls back to the CDP lane when the DOM lane cannot fulfill the call
+  (`USER_SCRIPTS_OFF`, closed-shadow-root targets in `evaluate`, unscriptable pages, background
+  screenshots, custom file choosers or >25 MB uploads); `"dom"` forbids attaching the debugger;
+  `"cdp"` runs directly on the CDP lane with real hardware input (`isTrusted: true`) and debugger
+  domains.
+- **Three new tools without the debugging bar:**
+  - `console`: passively records `console.*`, uncaught exceptions (with stack traces), resource load
+    failures, unhandled rejections, and CSP violations from `document_start` in every frame, merging
+    CDP `Runtime`/`Log` entries when attached (or when `lane: "cdp"`).
+  - `storage`: reads, sets, deletes, or clears Chrome cookies via `chrome.cookies`, including
+    `HttpOnly`, `Secure`, `SameSite`, Incognito cookie stores, and CHIPS partitioned cookies.
+  - `downloads`: lists (`limit`, `0` = unlimited), waits for (ignoring stale historical downloads),
+    or cancels Chrome downloads via `chrome.downloads`.
+- **Upgraded `evaluate`:** adds `arg`, `frame` (`frameId`, `"f2"`, URL substring, `"all"`), `init`
+  (tab-scoped `document_start` script), `action` + `wait`, closed-shadow-root target piercing in the
+  CDP lane, unlimited output with a unified Web-types serializer (`Blob`, `ArrayBuffer`/`Uint8Array`,
+  `FormData`, `Headers`, `URLSearchParams`, `Map`, `Set`, `Error` stack, full `Node` `outerHTML`),
+  and transparent >16 MB IPC chunking.
+- **Upgraded `network_requests` and `wait_for`:** captures request bodies in the DOM lane without the
+  debugger (`formData`, UTF-8, or binary `requestBodyBase64`); captures full unlimited response
+  bodies (preserving binary payloads as `bodyBase64` and cross-origin OOPIF child sessions) with
+  deterministic 1-to-1 FIFO correlation; filters across URL, method, type, headers, and bodies along
+  with `types`, `status` (`401`, `"4xx"`), `since`, `limit` (`0` = unlimited), and `clear`.
+  `wait_for` (and action `wait`) adds `network` (URL substring `/regex/` or `{url, method, status}`).
+- **Unlimited output and multi-agent tabs:** `maxChars: 0` on `snapshot`, `read`, and `get` (plus
+  uncapped `get` `all: true` and `run` return values / console output); long string results from
+  `evaluate` and `network_requests` stream as unescaped MCP text blocks; `tabs` `list` always lists
+  every tab and `tabs` `new` accepts `select: false` so subagents sharing a session do not overwrite
+  the current tab.
+
 ## 1.0.3
 
 Security release. After updating, stop the old daemon (`browserctl daemon stop`) and restart your

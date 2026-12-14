@@ -1,7 +1,7 @@
 // @ts-check
 // Playwright's page API, as far as the adopted Playwright cases use it, mapped onto browserctl
-// tools: an adopted case keeps its shape and runs in the DOM lane or, with lane "cdp", with
-// trusted: true. A tool error is thrown as a PwError carrying the browserctl code.
+// tools: an adopted case keeps its shape and runs in the DOM lane or with lane: "cdp". A tool
+// error is thrown as a PwError carrying the browserctl code.
 
 export class PwError extends Error {
   /** @param {{code: string, message: string}} error */
@@ -29,7 +29,7 @@ const seconds = (ms) => (ms === undefined ? undefined : ms === 0 ? 60 : ms / 100
  * @param {"dom" | "cdp"} lane
  */
 export function pwPage(h, session, lane) {
-  const trusted = lane === "cdp" ? { trusted: true } : {};
+  const laneOpt = { lane };
   /** @param {string} tool @param {object} params */
   const ok = async (tool, params) => {
     const r = await h.call(tool, params, session);
@@ -38,7 +38,7 @@ export function pwPage(h, session, lane) {
   };
   /** One fill_form field; a failed field is thrown like a failed tool call. @param {string} selector @param {unknown} value @param {{timeout?: number}} options */
   const setField = async (selector, value, options) => {
-    const r = await ok("fill_form", { fields: [{ target: selector, value }], ...(options.timeout !== undefined && { timeout: seconds(options.timeout) }), ...trusted });
+    const r = await ok("fill_form", { fields: [{ target: selector, value }], ...(options.timeout !== undefined && { timeout: seconds(options.timeout) }), ...laneOpt });
     if (r.failed) throw new PwError(r.failed.error);
     return r;
   };
@@ -50,10 +50,10 @@ export function pwPage(h, session, lane) {
     /** @param {string} html */
     setContent: (html) => ok("navigate", { url: h.content(html) }),
     /** Evaluates in the page; Playwright's `undefined` comes back as `null`. @param {Function | string} fn @param {unknown[]} args */
-    evaluate: async (fn, ...args) => (await ok("evaluate", { function: call(fn, args), ...trusted })).value,
+    evaluate: async (fn, ...args) => (await ok("evaluate", { function: call(fn, args), ...laneOpt })).value,
     /** @param {string} selector @param {Function} fn @param {unknown[]} args */
     $eval: async (selector, fn, ...args) =>
-      (await ok("evaluate", { function: `(el) => (${fn.toString()})(el, ${args.map((a) => JSON.stringify(a)).join(", ")})`, target: selector, ...trusted })).value,
+      (await ok("evaluate", { function: `(el) => (${fn.toString()})(el, ${args.map((a) => JSON.stringify(a)).join(", ")})`, target: selector, ...laneOpt })).value,
     /**
      * @param {string} selector
      * @param {{button?: "left" | "middle" | "right", clickCount?: number, modifiers?: string[], timeout?: number, position?: unknown}} [options]
@@ -65,14 +65,14 @@ export function pwPage(h, session, lane) {
         ...(options.clickCount === 2 && { doubleClick: true }),
         ...(options.modifiers && { modifiers: options.modifiers }),
         ...(options.timeout !== undefined && { timeout: seconds(options.timeout) }),
-        ...trusted,
+        ...laneOpt,
       }),
     /** @param {string} selector @param {{timeout?: number}} [options] */
     dblclick: (selector, options = {}) => page.click(selector, { ...options, clickCount: 2 }),
     /** @param {string} selector @param {{timeout?: number}} [options] */
-    hover: (selector, options = {}) => ok("hover", { target: selector, ...(options.timeout !== undefined && { timeout: seconds(options.timeout) }), ...trusted }),
+    hover: (selector, options = {}) => ok("hover", { target: selector, ...(options.timeout !== undefined && { timeout: seconds(options.timeout) }), ...laneOpt }),
     /** @param {string} selector @param {string} value @param {{timeout?: number}} [options] */
-    fill: (selector, value, options = {}) => ok("type", { target: selector, text: value, ...(options.timeout !== undefined && { timeout: seconds(options.timeout) }), ...trusted }),
+    fill: (selector, value, options = {}) => ok("type", { target: selector, text: value, ...(options.timeout !== undefined && { timeout: seconds(options.timeout) }), ...laneOpt }),
     /** @param {string} selector @param {boolean} checked @param {{timeout?: number}} [options] */
     setChecked: (selector, checked, options = {}) => setField(selector, checked, options),
     /** @param {string} selector @param {{timeout?: number}} [options] */
@@ -82,12 +82,12 @@ export function pwPage(h, session, lane) {
     /** @param {string} selector @param {string | string[]} values @param {{timeout?: number}} [options] */
     selectOption: (selector, values, options = {}) => setField(selector, values, options),
     /** @param {string} selector @param {string} key */
-    press: (selector, key) => ok("press_key", { key, target: selector, ...trusted }),
+    press: (selector, key) => ok("press_key", { key, target: selector, ...laneOpt }),
     keyboard: {
       /** @param {string} key */
-      press: (key) => ok("press_key", { key, ...trusted }),
+      press: (key) => ok("press_key", { key, ...laneOpt }),
       /** @param {string} text */
-      type: (text) => ok("type", { target: "*:focus", text, slowly: true, ...trusted }),
+      type: (text) => ok("type", { target: "*:focus", text, slowly: true, ...laneOpt }),
     },
     /** @param {string} selector @param {string[]} paths */
     setInputFiles: (selector, paths) => ok("file_upload", { target: selector, paths }),

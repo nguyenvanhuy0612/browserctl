@@ -1,6 +1,6 @@
 // @ts-check
 // Playwright's click cases adopted by ID (specs/tools/click.md, specs/settle.md), each run in the
-// DOM lane and with trusted: true unless the spec names one lane. Sources: page-click*.spec.ts and
+// DOM lane and with lane: "cdp" unless the spec names one lane. Sources: page-click*.spec.ts and
 // locator-click.spec.ts in Playwright's tests/page.
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, test } from "node:test";
@@ -404,7 +404,7 @@ for (const lane of LANES) {
     test(`CL-099 (${lane}) should scroll into view span element`, async () => {
       const page = open(lane);
       await page.setContent(`<div id=big style="height: 10000px;"></div><span id=small>foo</span>`);
-      await h.ok("scroll", { target: "#small", ...(lane === "cdp" && { trusted: true }) }, page.session);
+      await h.ok("scroll", { target: "#small", lane }, page.session);
       assert.ok((await page.evaluate(() => window.scrollY)) > 9000);
     });
 

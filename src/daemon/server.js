@@ -4,7 +4,8 @@ import http from "node:http";
 import { WebSocketServer } from "ws";
 import { PROTOCOL } from "../../extension/sw/protocol.js";
 
-const MAX_BODY = 64 * 1024 * 1024;
+// Generous loopback ceiling (supports multi-chunk >16 MB evaluations and large bodies while preventing OOM / V8 string-limit crashes).
+const MAX_PAYLOAD = 256 * 1024 * 1024;
 
 /**
  * @param {import("./app.js").Daemon} daemon
@@ -12,7 +13,7 @@ const MAX_BODY = 64 * 1024 * 1024;
  * @returns {Promise<http.Server>}
  */
 export function startServer(daemon, { port, host = "127.0.0.1" }) {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -39,7 +40,16 @@ export function startServer(daemon, { port, host = "127.0.0.1" }) {
       }
       const tool = /^\/v1\/tools\/([a-z_]+)$/.exec(url.pathname);
       if (req.method === "POST" && tool) {
-        const body = await readBody(req);
+        let body;
+        try {
+          body = await readBody(req);
+        } catch (error) {
+          if (/** @type {any} */ (error)?.code === "PAYLOAD_TOO_LARGE") {
+            send(413, { ok: false, error: { code: "INVALID_PARAMS", message: "request body exceeds 256 MB" } });
+            return;
+          }
+          throw error;
+        }
         let params;
         try {
           params = body ? JSON.parse(body) : {};
@@ -136,8 +146,8 @@ function readBody(req) {
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
-        reject(new Error("body too large"));
+      if (size > MAX_PAYLOAD) {
+        reject(Object.assign(new Error("request body exceeds 256 MB"), { code: "PAYLOAD_TOO_LARGE" }));
         req.destroy();
         return;
       }
