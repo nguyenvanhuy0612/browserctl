@@ -229,14 +229,9 @@ describe("network and evaluate", () => {
     assert.equal((await h.ok("downloads", { action: "list", id: download.id }, s)).downloads[0].filename, download.filename);
   });
 
-  test("CON-E01 / STO-E01 native console and HttpOnly cookie round trip", async () => {
+  test("STO-E01 HttpOnly cookie round trip", async () => {
     const s = h.newSession();
     await freshPage(h, s);
-    await h.ok("evaluate", { function: "() => console.info('fixture-message-104')" }, s);
-    const readLog = () => h.ok("console", { filter: "fixture-message-104", levels: ["info"] }, s);
-    assert.equal((await readLog()).total, 1);
-    await h.ok("console", { clear: true }, s);
-    assert.equal((await readLog()).total, 0);
     const key = "fixture_http_only";
     await h.ok("storage", { action: "set", key, value: { value: "private-fixture", httpOnly: true, path: "/" } }, s);
     assert.equal((await h.ok("storage", { key }, s)).cookies[0].httpOnly, true);
@@ -405,7 +400,7 @@ return { url: popup.url(), pages: context.pages().length };`;
     assert.match(route.error.message, /uncaught in a listener or route handler: .*route handler failed/);
     await h.ok("tabs", { action: "list" }, s);
 
-    await h.ok("run", { code: "await page.unrouteAll(); page.once('requestfinished', () => { throw new TypeError('page listener failed'); });" }, s);
+    await h.ok("run", { code: "await page.unrouteAll({ behavior: 'ignoreErrors' }); const onDone = (req) => { if (req.url().endsWith('/other.html')) { page.off('requestfinished', onDone); throw new TypeError('page listener failed'); } }; page.on('requestfinished', onDone);" }, s);
     const during = await h.call("run", { code: "await Promise.all([page.waitForEvent('requestfinished'), page.evaluate(() => fetch('/other.html').then((r) => r.text()))]); await page.waitForTimeout(100);" }, s);
     assert.match(during.error?.message ?? "", /page listener failed/, JSON.stringify(during));
 

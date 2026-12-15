@@ -265,7 +265,7 @@ export async function startHarness({ userScripts = true } = {}) {
      * @returns {Promise<any>}
      */
     async call(tool, params = {}, session = "test", headers = {}) {
-      const res = await fetch(`http://127.0.0.1:${port}/v1/tools/${tool}`, {
+      const res = await fetch(`http://127.0.0.1:${port}/tools/${tool}`, {
         method: "POST",
         signal: AbortSignal.timeout(25000),
         headers: { "content-type": "application/json", "x-browserctl-session": session, "x-browserctl-client": "live-test", ...headers },
@@ -293,7 +293,7 @@ export async function startHarness({ userScripts = true } = {}) {
     port,
     /** @param {string} session */
     async endSession(session) {
-      return (await fetch(`http://127.0.0.1:${port}/v1/sessions/${encodeURIComponent(session)}`, { method: "DELETE" })).json();
+      return (await fetch(`http://127.0.0.1:${port}/sessions/${encodeURIComponent(session)}`, { method: "DELETE" })).json();
     },
     /** The browser's active tab in its window (the user's view). */
     async activeTab() {

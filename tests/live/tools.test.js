@@ -328,14 +328,14 @@ describe("web pages cannot reach the daemon", () => {
     const formName = JSON.stringify({ action: "new", url: `${marker("form")}#` }).slice(0, -2);
     const page = h.content(`<!doctype html><title>poc</title>
 <iframe name="sink"></iframe>
-<form id="f" method="post" enctype="text/plain" target="sink" action="${daemonBase}/v1/tools/tabs"><input name='${formName}' value='"}'></form>
+<form id="f" method="post" enctype="text/plain" target="sink" action="${daemonBase}/tools/tabs"><input name='${formName}' value='"}'></form>
 <script>
 window.__poc = {};
-const post = (key, init) => fetch("${daemonBase}/v1/tools/tabs", { method: "POST", body: JSON.stringify({ action: "new", url: "${marker("")}" + key }), ...init })
+const post = (key, init) => fetch("${daemonBase}/tools/tabs", { method: "POST", body: JSON.stringify({ action: "new", url: "${marker("")}" + key }), ...init })
   .then(r => r.text()).then(t => (__poc[key] = "read:" + t), e => (__poc[key] = "error:" + e.name));
 post("fetch");
 post("noreferrer", { referrerPolicy: "no-referrer" });
-navigator.sendBeacon("${daemonBase}/v1/tools/tabs", JSON.stringify({ action: "new", url: "${marker("beacon")}" }));
+navigator.sendBeacon("${daemonBase}/tools/tabs", JSON.stringify({ action: "new", url: "${marker("beacon")}" }));
 document.getElementById("f").submit();
 const socket = (key, url, hello) => {
   const ws = new WebSocket(url);

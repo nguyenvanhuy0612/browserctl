@@ -34,11 +34,11 @@ export function startServer(daemon, { port, host = "127.0.0.1" }) {
         send(200, { ok: true, version: daemon.version, protocol: PROTOCOL }, origin?.startsWith(EXTENSION_ORIGIN) ? { "access-control-allow-origin": origin } : {});
         return;
       }
-      if (req.method === "GET" && url.pathname === "/v1/tools") {
+      if (req.method === "GET" && url.pathname === "/tools") {
         send(200, { ok: true, tools: daemon.registry.list() });
         return;
       }
-      const tool = /^\/v1\/tools\/([a-z_]+)$/.exec(url.pathname);
+      const tool = /^\/tools\/([a-z_]+)$/.exec(url.pathname);
       if (req.method === "POST" && tool) {
         let body;
         try {
@@ -63,12 +63,12 @@ export function startServer(daemon, { port, host = "127.0.0.1" }) {
         send(200, await daemon.call(tool[1], params, { sessionId, client, closeTabsOnEnd }));
         return;
       }
-      const beat = /^\/v1\/sessions\/([^/]+)\/heartbeat$/.exec(url.pathname);
+      const beat = /^\/sessions\/([^/]+)\/heartbeat$/.exec(url.pathname);
       if (req.method === "POST" && beat) {
         send(200, { ok: true, known: daemon.sessions.heartbeat(decodeURIComponent(beat[1])) });
         return;
       }
-      const session = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
+      const session = /^\/sessions\/([^/]+)$/.exec(url.pathname);
       if (req.method === "DELETE" && session) {
         send(200, { ok: true, ...(await daemon.endSession(decodeURIComponent(session[1]))) });
         return;

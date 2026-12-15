@@ -20,7 +20,7 @@ It ships as an MCP server, a CLI and a local HTTP API, all backed by one daemon.
 - **Out of your way.** The agent opens its own tabs in the background; your active tab and window
   never change unless the agent is asked to show you something.
 - **Quiet by default, automatic fallback when needed.** Snapshots, clicks, typing, forms, scrolling,
-  console, cookies, downloads and JavaScript run in the DOM lane without the debugging bar, and
+  cookies, downloads and JavaScript run in the DOM lane without the debugging bar, and
   automatically fall back to the CDP lane when a task requires it (`lane: "auto"`). Pass
   `lane: "cdp"` for real hardware input (`isTrusted: true`) or `lane: "dom"` to forbid the
   debugger.
@@ -102,9 +102,8 @@ The MCP server starts the daemon on `127.0.0.1:8765` when it is not running. Ask
 | `file_upload` | Attach files to a file input or a custom upload button |
 | `handle_dialog` | Choose how `alert`, `confirm` and `prompt` are answered |
 | `evaluate` | Run JavaScript in any frame (or at `document_start` with `init: true`) |
-| `run` | Run Playwright code or raw CDP (`context.newCDPSession(page)`) against the tab |
+| `run` | Run Playwright code (`page.on("console" \| "pageerror")`, routes, drag) or raw CDP (`context.newCDPSession(page)`) |
 | `network_requests` | Inspect/filter requests, request payloads and full response bodies |
-| `console` | Read or clear console logs, exceptions, resource errors and CSP violations |
 | `storage` | Read, set, delete or clear Chrome cookies (including `HttpOnly` and CHIPS) |
 | `downloads` | List, wait for or cancel Chrome downloads |
 
@@ -172,7 +171,7 @@ import json, urllib.request
 
 def call(tool, **params):
     request = urllib.request.Request(
-        f"http://127.0.0.1:8765/v1/tools/{tool}",
+        f"http://127.0.0.1:8765/tools/{tool}",
         data=json.dumps(params).encode(),
         headers={"content-type": "application/json", "x-browserctl-session": "my-script"},
     )

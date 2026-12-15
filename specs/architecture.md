@@ -35,12 +35,12 @@ Scripts      ─┘               tool registry                  DOM lane runtim
 | How | Playwright's injected script (selector engines, aria snapshot with refs, actionability and hit-target checks) loaded into the extension's isolated world through `chrome.scripting` | `chrome.debugger` relayed to the daemon; `playwright-core` drives it with `connectOverCDP` |
 | Input | synthetic DOM events (`isTrusted: false`) | real input (`isTrusted: true`) |
 | Background tab | snapshot, click, fill, select, scroll, evaluate work; rendering-driven work (IntersectionObserver lazy load, animations) does not run | everything works under focus emulation |
-| Uses | `snapshot`, `read`, `get`, `click`, `hover` (script-driven menus), `type`, `fill_form`, `press_key` (synthetic), `scroll`, `wait_for`, `evaluate`, `file_upload`, dialogs, `console` (passive shim), `storage` (`chrome.cookies` incl. `HttpOnly`/CHIPS), `downloads` (`chrome.downloads`), `network_requests` metadata + request bodies (`webRequest`), screenshot of a rendered tab | `lane: "cdp"` (real `isTrusted` input), automatic fallback from `lane: "auto"` (`USER_SCRIPTS_OFF`, closed-shadow-root `evaluate`, unscriptable pages, background screenshot, custom upload), `evaluate` `init: true`, response bodies, `run` (Playwright + raw CDP) |
+| Uses | `snapshot`, `read`, `get`, `click`, `hover` (script-driven menus), `type`, `fill_form`, `press_key` (synthetic), `scroll`, `wait_for`, `evaluate`, `file_upload`, dialogs, `storage` (`chrome.cookies` incl. `HttpOnly`/CHIPS), `downloads` (`chrome.downloads`), `network_requests` metadata + request bodies (`webRequest`), screenshot of a rendered tab | `lane: "cdp"` (real `isTrusted` input), automatic fallback from `lane: "auto"` (`USER_SCRIPTS_OFF`, closed-shadow-root `evaluate`, unscriptable pages, background screenshot, custom upload), `evaluate` `init: true`, response bodies, `run` (Playwright + raw CDP) |
 
 Lane choice rules:
 
 1. Dual-lane tools (`click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`,
-   `take_screenshot`, `evaluate`, `console`) take `lane: "auto" | "dom" | "cdp"` (default `"auto"`).
+   `take_screenshot`, `evaluate`) take `lane: "auto" | "dom" | "cdp"` (default `"auto"`).
 2. `"auto"` runs in the DOM lane first (no debugging bar) and automatically falls back to the CDP
    lane when the DOM lane cannot fulfill the call (`USER_SCRIPTS_OFF`, closed-shadow-root target in
    `evaluate`, `PAGE_UNSCRIPTABLE`, background screenshot / `fullPage`, custom file chooser or >25 MB

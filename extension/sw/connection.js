@@ -26,22 +26,39 @@ let handlers = {};
 let helloFactory = async () => ({});
 /** Handlers of the daemon's one-way events other than `welcome`. @type {Record<string, (data: any) => void>} */
 const daemonEvents = {};
+/** @type {Set<(phase: "connecting" | "connected" | "down") => void>} */
+const phaseListeners = new Set();
 
 /** @param {string} event @param {(data: any) => void} handler */
 export function onDaemonEvent(event, handler) {
   daemonEvents[event] = guarded(`daemon.${event}`, handler);
+}
+
+/** @param {(phase: "connecting" | "connected" | "down") => void} listener */
+export function onPhaseChange(listener) {
+  phaseListeners.add(listener);
 }
 /** @type {{phase: "connecting" | "connected" | "down", port: number, alias: string | null, daemonVersion: string | null, since: number}} */
 const state = { phase: "connecting", port: DEFAULT_PORT, alias: null, daemonVersion: null, since: Date.now() };
 
 /** @param {"connecting" | "connected" | "down"} phase */
 function setPhase(phase) {
-  if (state.phase !== phase) state.since = Date.now();
+  const changed = state.phase !== phase;
+  if (changed) state.since = Date.now();
   state.phase = phase;
   if (phase !== "connected") state.alias = null;
+  if (phase === "down") {
+    queue = [];
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    chrome.storage.session.remove(QUEUE_KEY).catch((error) => note("connection.clearQueue", error));
+  }
   const title =
     phase === "connected" ? `browserctl: connected as ${state.alias ?? "…"}` : phase === "down" ? `browserctl: daemon not running on 127.0.0.1:${state.port}` : "browserctl: connecting…";
   chrome.action.setTitle({ title }).catch(() => {});
+  if (changed) for (const fn of phaseListeners) fn(phase);
 }
 
 /** For the popup (specs/extension-ui.md). */
@@ -93,13 +110,17 @@ async function loadQueue() {
   }
 }
 
-let persistPending = false;
+/** @type {ReturnType<typeof setTimeout> | null} */
+let persistTimer = null;
 function persistQueue() {
-  if (persistPending) return;
-  persistPending = true;
-  setTimeout(() => {
-    persistPending = false;
-    chrome.storage.session.set({ [QUEUE_KEY]: queue }).catch((error) => note("connection.persistQueue", error));
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const op =
+      state.phase === "down" || queue.length === 0
+        ? chrome.storage.session.remove(QUEUE_KEY)
+        : chrome.storage.session.set({ [QUEUE_KEY]: queue });
+    op.catch((error) => note("connection.persistQueue", error));
   }, 200);
 }
 
@@ -110,6 +131,7 @@ export function emit(event, data) {
     socket.send(message);
     return;
   }
+  if (state.phase === "down") return;
   queue.push(message);
   if (queue.length > QUEUE_LIMIT) queue.shift();
   persistQueue();

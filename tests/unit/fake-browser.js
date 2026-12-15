@@ -38,7 +38,7 @@ export async function startDaemon({ home = fs.mkdtempSync(path.join(os.tmpdir(),
      * @returns {Promise<any>}
      */
     async call(tool, params = {}, session = "unit") {
-      const res = await fetch(`http://127.0.0.1:${port}/v1/tools/${tool}`, {
+      const res = await fetch(`http://127.0.0.1:${port}/tools/${tool}`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-browserctl-session": session, "x-browserctl-client": "unit" },
         body: JSON.stringify(params),
@@ -113,7 +113,6 @@ export async function connectFakeBrowser(port, { instanceId = "fake-1", name = "
     "cookies.remove": ({ url, name }) => ({ removed: true, details: { url, name } }),
     "downloads.list": () => ({ downloads: [] }),
     "downloads.cancel": ({ id }) => ({ id, canceled: true }),
-    "downloads.erase": ({ id }) => ({ erased: id !== undefined ? [id] : [] }),
     "dom.call": ({ tabId, op, allFrames }) => {
       const tab = browser.tabs.find((t) => t.tabId === tabId);
       const result =
@@ -121,13 +120,7 @@ export async function connectFakeBrowser(port, { instanceId = "fake-1", name = "
           ? { ok: true, url: tab?.url, title: tab?.title, mutations: 0 }
           : op === "dialogLog"
             ? { ok: true, dialogs: [] }
-            : op === "consoleLog"
-              ? { ok: true, messages: [] }
-              : op === "consoleClear"
-                ? { ok: true, cleared: true }
-                : op === "storageOp"
-                  ? { ok: true, entries: [], count: 0 }
-                  : { ok: true };
+            : { ok: true };
       return allFrames ? { frames: [{ frameId: 0, result }] } : result;
     },
     ...handlers,

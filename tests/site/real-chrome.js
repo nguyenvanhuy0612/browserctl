@@ -11,7 +11,7 @@ const results = [];
 
 /** @param {string} tool @param {object} [params] */
 async function call(tool, params = {}) {
-  const res = await fetch(`${base}/v1/tools/${tool}`, {
+  const res = await fetch(`${base}/tools/${tool}`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-browserctl-session": session, "x-browserctl-client": "site-check" },
     body: JSON.stringify(params),
@@ -116,7 +116,7 @@ try {
 } finally {
   const list = await call("tabs", { action: "list" });
   for (const t of list.tabs ?? []) if (t.mine) await call("tabs", { action: "close", tab: t.tab });
-  await fetch(`${base}/v1/sessions/${session}`, { method: "DELETE" }).catch(() => {});
+  await fetch(`${base}/sessions/${session}`, { method: "DELETE" }).catch(() => {});
   const graded = results.filter((r) => r.pass !== null);
   console.log(`\n${graded.filter((r) => r.pass).length} passed, ${graded.filter((r) => !r.pass).length} failed, ${results.length - graded.length} info`);
 }

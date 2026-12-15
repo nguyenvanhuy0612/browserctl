@@ -10,7 +10,7 @@ One module lists every tool: name, parameter schema (JSON Schema, from which val
 defines a tool. Tool names are the spec file names: `status`, `tabs`, `navigate`, `snapshot`,
 `read`, `get`, `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `wait_for`,
 `take_screenshot`, `file_upload`, `handle_dialog`, `evaluate`, `run`, `network_requests`,
-`console`, `storage`, `downloads`.
+`storage`, `downloads`.
 
 Validation is strict: unknown parameters, wrong types and out-of-range values →
 `INVALID_PARAMS` listing the valid parameters. No aliases.
@@ -22,10 +22,10 @@ Listens on `127.0.0.1:8765` (`BROWSERCTL_PORT` to change).
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /health` | | `{ok: true, version, protocol}`; the extension probes this before opening its socket |
-| `GET /v1/tools` | | the registry: names, schemas, descriptions |
-| `POST /v1/tools/<name>` | the tool's parameters as JSON | `{ok: true, ...result}` or `{ok: false, error: {code, message, hint}}` |
-| `DELETE /v1/sessions/<id>` | | ends the session (`sessions.md`) |
-| `POST /v1/sessions/<id>/heartbeat` | | `{ok: true, known}`; keeps an existing session alive (`sessions.md`), `known: false` when there is none |
+| `GET /tools` | | the registry: names, schemas, descriptions |
+| `POST /tools/<name>` | the tool's parameters as JSON | `{ok: true, ...result}` or `{ok: false, error: {code, message, hint}}` |
+| `DELETE /sessions/<id>` | | ends the session (`sessions.md`) |
+| `POST /sessions/<id>/heartbeat` | | `{ok: true, known}`; keeps an existing session alive (`sessions.md`), `known: false` when there is none |
 | `GET /extension` (WebSocket upgrade) | | the extension's connection |
 | `GET /cdp?session=<id>` (WebSocket upgrade) | | a `run` worker's Playwright connection (`tools/run.md`) |
 
@@ -64,7 +64,7 @@ checks, in order, before it is routed (so an unknown path with a bad header is 4
    `Origin: null` after a cross-origin redirect, under `Referrer-Policy: no-referrer` and from
    sandboxed and `data:` documents, and on every WebSocket handshake. Requests a browser makes
    without `Origin` (no-cors GETs, `<a ping>`, reports) carry no body a page chooses, so they can
-   reach only `GET /health` and `GET /v1/tools`, which change nothing. Local clients send no
+   reach only `GET /health` and `GET /tools`, which change nothing. Local clients send no
    `Origin` (measured 2026-11-23: Node `fetch` and `WebSocket`, `node:http`, `ws`, Playwright
    `connectOverCDP`, curl, Python `urllib` and `requests`).
 4. **`/health`** passes check 3 with any `Origin`: it changes nothing and holds no data, and the
@@ -102,13 +102,13 @@ Left out, and why:
   software the user runs; none is known.
 - Other installed extensions: they pass check 2, so a malicious extension the user installed could
   register as a browser and see the calls agents send to it, including one that lacks the
-  `debugger` permission itself. `/v1/*` still refuses its `Origin`. Pinning browserctl's id would
+  `debugger` permission itself. Every path other than `/extension` and `/health` still refuses its `Origin` (check 3). Pinning browserctl's id would
   change it for every installed copy (the user would set the port and "Allow User Scripts" again)
   to guard against an extension the user chose to install.
 - A browser or privacy add-on that strips `Origin` from cross-site posts: none known.
 - The next layer for the cases above, if browserctl is used where they matter: a secret token
-  created at daemon start, kept in a file only the user can read, and required on every `/v1/*`
-  call and on `/cdp`. Not done now: it covers no web-page attack, and every script that calls the
+  created at daemon start, kept in a file only the user can read, and required on every `/tools` and `/sessions`
+  call and on `/cdp` (every endpoint except `/health` and `/extension`). Not done now: it covers no web-page attack, and every script that calls the
   HTTP API would have to send it (owner's decision, 2026-11-23, after the reporter listed these
   cases).
 - `Content-Type` is not checked: check 3 already refuses browser posts, and curl's `-d` and
@@ -135,8 +135,8 @@ Left out, and why:
 ## MCP server
 
 - stdio server, started by the agent's client (`npx browserctl-mcp` or equivalent).
-- Starts the daemon if `/health` does not answer, then registers the tools from `GET /v1/tools`.
-- Generates one session id at start; sends a heartbeat every 60 s and `DELETE /v1/sessions/<id>` on exit.
+- Starts the daemon if `/health` does not answer, then registers the tools from `GET /tools`.
+- Generates one session id at start; sends a heartbeat every 60 s and `DELETE /sessions/<id>` on exit.
 - A tool result is one text block with the JSON result. The long text of `snapshot` (its
   `snapshot` field), of `read` (its `text` field), of `evaluate` when `value` is a string
   longer than 1,000 characters, and of `network_requests` when `request.body` is a string
@@ -145,11 +145,11 @@ Left out, and why:
   `take_screenshot` adds an image block.
 - Server instructions (what the agent reads at connect): the loop in a few lines (`navigate` →
   `snapshot` → act with refs → read `outcome`), the target forms (`targets.md`), the common
-  action parameters (`actions.md`), `get` and `read`, `0` = unlimited on `maxChars`/`limit`, `lane` (`"auto"`, `"dom"`, `"cdp"`), `console`, `storage`, `downloads`, `evaluate`
-  (`frame`, `init`, `action`), `run` (`context.newCDPSession(page)`), and that agents sharing the server open their own tab (`tabs({action: "new", select: false})`) and pass `tab`
+  action parameters (`actions.md`), `get` and `read`, `0` = unlimited on `maxChars`/`limit`, `lane` (`"auto"`, `"dom"`, `"cdp"`), `storage`, `downloads`, `evaluate`
+  (`frame`, `init`, `action`), `run` (`page.on("console" | "pageerror")`, `context.newCDPSession(page)`), and that agents sharing the server open their own tab (`tabs({action: "new", select: false})`) and pass `tab`
   (`sessions.md`). They are budgeted with the tool descriptions; a preflight gate measures the total
   (API-E02: under 26,000 characters; raised from 22,500 on 2026-12-14 for the upgraded `evaluate`,
-  `network_requests`, and new `console`/`storage`/`downloads` tools with full shared parameter descriptions preserved).
+  `network_requests`, and new `storage`/`downloads` tools with full shared parameter descriptions preserved).
 
 ## Clients
 
@@ -186,8 +186,9 @@ Transport: the WebSocket at `/extension`, one JSON object per message.
 After registering the browser the daemon answers with `{event: "welcome", data: {alias, version}}`
 (`extension-ui.md`), then `{event: "watch", data: {tabIds}}`, the tabs of that browser some session
 owns; it sends `watch` again after every change of ownership. The extension sends `net.request`
-only for those tabs (every tab until the first `watch`), so the user's own browsing does not
-travel to the daemon to be dropped there. A tab that joins a session (a popup) is watched from the `watch`
+only for those tabs (none until the first `watch`, with the current watched set kept in
+`chrome.storage.session` across service-worker restarts and cleared when the daemon is down), so the user's own browsing does not
+travel to the daemon or accumulate in background storage. A tab that joins a session (a popup) is watched from the `watch`
 that names it; requests it made before that are not reported.
 
 Hello (first event): `{protocol, extensionVersion, instanceId, browser: {name, version},
@@ -226,8 +227,9 @@ the extension caught).
 
 Rules: the extension never logs errors to the console (`architecture.md`); it probes `GET /health`
 with a caught `fetch` and opens the socket only after an answer; it retries the probe every 2 s
-while the daemon is down and on a 30 s alarm after a worker restart; it queues events while the
-socket is down in `chrome.storage.session` (at most 500), so a worker restart does not lose them.
+while the daemon is down and on a 30 s alarm after a worker restart; it queues events across a
+socket reconnect in `chrome.storage.session` (at most 500, cleared and not written while the daemon
+is down), so a worker restart while connected does not lose events and browsing without a daemon stores nothing.
 The daemon sends a WebSocket message every 20 s so the worker is not stopped while connected.
 Every daemon → extension request has a timeout (default 10 s; per method in the code). A DOM-lane
 call (`dom.call`, `eval.user`) that times out is `TIMEOUT` with the hint for a page that does not
@@ -252,9 +254,9 @@ agents use the tools (`architecture.md` reuse policy, and the probe runs).
 | API-U05 | unit | CLI: `--doubleClick` with a bad `--button`, `--session other` without a tab, `daemon status` | `INVALID_PARAMS` exit 1, `NO_TAB` exit 1, exit 0 |
 | API-U07 | unit | `get` on the current tab; `tabs list` | the `get` result carries `tab`; the `tabs` result keeps its own shape |
 | API-U08 | unit | MCP content of a `snapshot`, a `read`, a long `evaluate` string (>1000 chars), a short `evaluate` string, and a `click` result | two text blocks with the text unescaped for `snapshot`, `read`, and long `evaluate`; one JSON block for short `evaluate` and `click` |
-| API-U09 | unit | the client against a server that drops the connection after reading a call; against a closed port with `BROWSERCTL_AUTO_START=manual` | an error saying the call may have run, the server saw the call once; the daemon-not-running error |
+| API-U09 | unit | the client against a server that drops the connection after reading a call; against a closed port with `BROWSERCTL_AUTO_START=manual`; `listTools` against a server answering 200 on `/health` and 404 on `GET /tools` | an error saying the call may have run, the server saw the call once; the daemon-not-running error; an error naming `browserctl daemon stop && browserctl daemon start` |
 | API-U10 | unit | a session opens a tab, opens a second, releases the first | `watch` after each change with the owned tabs of that browser |
-| API-U11 | unit | HTTP requests to `POST /v1/tools/tabs`, `GET /v1/tools`, `POST /v1/sessions/<id>/heartbeat`, `DELETE /v1/sessions/<id>`, an unknown path, and `/health`: with no `Origin`; with `Origin` `http://evil.example`, `null`, an empty value, `chrome-extension://x`; with `Host` `evil.example:<port>`, `LOCALHOST:<port>`, `localhost.:<port>`, `127.0.0.1` (no port), `127.0.0.1:<port + 1>` | no `Origin` with `127.0.0.1:<port>` or `LOCALHOST:<port>`: answered as before; every `Origin` on a non-`/health` path, the unknown path included, and every other `Host`: 403 `REQUEST_REFUSED` with the message naming the header and the hint, no session created, no call log line; `/health` with any `Origin`: 200, with `Access-Control-Allow-Origin` equal to the `Origin` only for `chrome-extension://`; no other answer has the header |
+| API-U11 | unit | HTTP requests to `POST /tools/tabs`, `GET /tools`, `POST /sessions/<id>/heartbeat`, `DELETE /sessions/<id>`, an unknown path, and `/health`: with no `Origin`; with `Origin` `http://evil.example`, `null`, an empty value, `chrome-extension://x`; with `Host` `evil.example:<port>`, `LOCALHOST:<port>`, `localhost.:<port>`, `127.0.0.1` (no port), `127.0.0.1:<port + 1>` | no `Origin` with `127.0.0.1:<port>` or `LOCALHOST:<port>`: answered as before; every `Origin` on a non-`/health` path, the unknown path included, and every other `Host`: 403 `REQUEST_REFUSED` with the message naming the header and the hint, no session created, no call log line; `/health` with any `Origin`: 200, with `Access-Control-Allow-Origin` equal to the `Origin` only for `chrome-extension://`; no other answer has the header |
 | API-U12 | unit | WebSocket upgrades: `/extension` without `Origin`, with `Origin` `http://evil.example`, `null`, `chrome-extension://fakeextensionid`; `/cdp?session=x` with `Origin` `http://evil.example`, `null`, and without one; either upgrade with a bad `Host` | only `/extension` with `chrome-extension://` registers a browser; `/cdp` without `Origin` is answered 101 and reaches the CDP lane once; every other upgrade gets 403 and registers nothing |
 | API-E05 | live | a page served from the fixture origin `http://127.0.0.1:<fixtures>` calls the daemon: `fetch` POST `tabs new` with a string body, the same with `referrerPolicy: "no-referrer"`, `sendBeacon`, a form post into an iframe, a WebSocket to `/extension` (sending a hello) and to `/cdp?session=<the test's session>` | the page reads no answer, no tab opens, the daemon still has one browser, neither socket opens; a `run` call and the extension's connection work as before |
 | API-E01 | live | daemon stopped, extension running 60 s, daemon started | extension connects within 35 s; Errors page empty |

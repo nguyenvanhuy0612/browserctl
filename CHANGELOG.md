@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.5
+
+Bug-fix and API cleanup release. After updating:
+
+1. Stop the old daemon so the new routes take effect: `browserctl daemon stop && browserctl daemon start` (and restart your MCP client).
+2. Refresh the unpacked extension copy (`browserctl extension path`), then click **Reload** on `browserctl` in `chrome://extensions` (and **Clear all** on its **Errors** page) to unload 1.0.4's `console-shim.js`.
+
+- **Fixed: every page's own `console.warn` and `console.error` showed up as `browserctl` errors in `chrome://extensions` (regression in 1.0.4).** Removed the dedicated `console` tool and `extension/runtime/console-shim.js` (which wrapped `console.*` in the `MAIN` world across `<all_urls>` and put a `chrome-extension://` frame on page console call stacks), along with passive CDP `Log.enable` / `state.console` buffering in the daemon. Use `evaluate` to run JavaScript expressions in a page and `run` (`page.on("console" | "pageerror")` or `await context.newCDPSession(page)`) when capturing console output or exceptions on demand.
+- **Eliminated passive background state when idle or on unowned tabs:**
+  - `extension/runtime/dialog-shim.js` now installs `beforeunload` / `onbeforeunload` interception lazily only when `armDialogs` arms an owned tab (using intrinsics captured at `document_start`), leaving unowned user tabs with native unwrapped descriptors.
+  - `extension/sw/events.js` starts with an empty watched tab set (`watched = new Set()`) instead of capturing `webRequest` payloads across all tabs before the first `watch` event, and clears watched tabs when the daemon is down.
+  - `extension/sw/connection.js` no longer queues or persists browser events to `chrome.storage.session` while the daemon is down.
+- **Removed `/v1` prefix from the daemon HTTP API:**
+  - `GET /v1/tools` -> `GET /tools`
+  - `POST /v1/tools/<name>` -> `POST /tools/<name>`
+  - `DELETE /v1/sessions/<id>` -> `DELETE /sessions/<id>`
+  - `POST /v1/sessions/<id>/heartbeat` -> `POST /sessions/<id>/heartbeat`
+  - `listTools()` in `src/client.js` now checks the HTTP status and fails with an explicit daemon-restart hint when an older daemon answers `404` on `GET /tools`.
+
 ## 1.0.4
 
 Reload the extension after updating (`browserctl extension path`, then click **Reload** in

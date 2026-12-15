@@ -1257,41 +1257,13 @@
 
   /** @param {{alert: string, confirm: string, prompt: string, promptText?: string, scope?: string} | null} policy */
   function armDialogs(policy) {
-    if (policy) document.documentElement.dataset.bctlDialogPolicy = JSON.stringify(policy);
-    else delete document.documentElement.dataset.bctlDialogPolicy;
-    return { armed: Boolean(policy) };
-  }
-
-  /** @param {{op: "read" | "clear", since?: number}} cmd */
-  function consoleBridge(cmd) {
-    const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    /** @type {any} */
-    let reply = null;
-    const onRes = (/** @type {Event} */ ev) => {
-      try {
-        reply = JSON.parse(String(/** @type {CustomEvent} */ (ev).detail ?? "null"));
-      } catch {
-        reply = null;
-      }
-    };
-    window.addEventListener(`__bctl_console_res_${token}`, onRes, { once: true });
-    try {
-      window.dispatchEvent(new CustomEvent("__bctl_console_cmd", { detail: JSON.stringify({ ...cmd, token }) }));
-    } finally {
-      window.removeEventListener(`__bctl_console_res_${token}`, onRes);
+    if (policy) {
+      document.documentElement.dataset.bctlDialogPolicy = JSON.stringify(policy);
+      window.dispatchEvent(new CustomEvent("__bctl_dialog_arm"));
+    } else {
+      delete document.documentElement.dataset.bctlDialogPolicy;
     }
-    return reply;
-  }
-
-  /** @param {{since?: number}} params */
-  function consoleLog({ since = 0 }) {
-    const reply = consoleBridge({ op: "read", since });
-    return { messages: Array.isArray(reply?.messages) ? reply.messages : [] };
-  }
-
-  function consoleClear() {
-    consoleBridge({ op: "clear" });
-    return { cleared: true };
+    return { armed: Boolean(policy) };
   }
 
   /** @param {{since?: number}} params */
@@ -1337,8 +1309,6 @@
     unmark,
     box,
     armDialogs,
-    consoleLog,
-    consoleClear,
     dialogLog,
     resolve: (/** @type {{target: string}} */ { target }) => ({ resolved: describe(resolve(target)) }),
   };
