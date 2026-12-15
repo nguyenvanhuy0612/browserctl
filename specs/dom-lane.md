@@ -1,6 +1,6 @@
 # DOM lane
 
-Status: verified (2026-11-21: ref numbering continues across documents; `info` content count)
+Status: implemented (2026-12-15: Range-based contenteditable edits; native undo is not preserved)
 Depends on: `architecture.md`, `targets.md`
 
 The default way of operating a page: no `chrome.debugger`, so no debugging bar.
@@ -19,6 +19,15 @@ The default way of operating a page: no `chrome.debugger`, so no debugging bar.
   `setInputFiles`.
 - `runtime.js`: ours. The operations below, built on the injected script. Every operation
   returns `{ok: true, ...}` or `{ok: false, code, message}`; nothing throws out of the page.
+- Contenteditable edits are implemented with `Range`, not `document.execCommand`: `fill` replaces
+  the editing host's contents; `typeChars` and printable `press` keys replace the current
+  selection; Enter inserts a line break; Ctrl/Meta+A selects the editing host (or the document
+  when no text field is focused). Each edit honors cancellable `beforeinput`; successful edits
+  dispatch `input`. The events are synthetic (`isTrusted: false`) and do not create native undo
+  history. Backspace/Delete in contenteditable are not emulated. An insertion without a newline
+  into a range inside one text node edits that node's data in place, and `typeChars` yields one
+  task after each character in a contenteditable and stops at its deadline (`tools/type.md`,
+  steps 2 and 3).
 - Both are injected with `chrome.scripting.executeScript({files})` into the extension's isolated
   world, in every frame, on first use after each document load. Injection is idempotent.
   Measured: first call on Facebook 119 ms including injection, later calls 40 ms.
@@ -49,10 +58,10 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 | `findText(text)` | whether visible text is on the page, and the element holding it (`wait_for`) |
 | `click(target, {button, doubleClick, modifiers, scroll, attempt})` | actionability and the event sequence in `tools/click.md` |
 | `hover(target, {scroll, attempt})` | actionability and the hover events in `tools/hover.md` |
-| `fill(target, value, {scroll, attempt})` | Playwright `fill`; text inputs and textareas through the prototype `value` setter plus `beforeinput`/`input`/`change` (React value trackers see it); contenteditable through `execCommand("insertText")`, returning a `readBack` token for it; clearing an empty field sends nothing |
-| `typeChars(target, chars)` | `type` with `slowly`: the key events of each character (`tools/type.md`) |
+| `fill(target, value, {scroll, attempt})` | Playwright `fill` for non-contenteditable controls; text inputs and textareas use the prototype `value` setter plus `beforeinput` (`insertText`, `data: value`)/`input`/`change` (React value trackers see it), and a canceled `beforeinput` prevents the value update and later events. Contenteditable after focus: select the editing host's contents, dispatch cancellable `beforeinput` (`insertText`, `data: value`, including any newlines; or `deleteContentBackward`, `data: null` when clearing), and if not canceled replace the range with text nodes and a `<br>` for each newline, collapse the selection after the inserted content, then dispatch matching `input`. A canceled `beforeinput` leaves the edit to the page handler. Returns a `readBack` token when an edit event was dispatched; clearing an already-empty field (its `value` for controls, `innerText` for contenteditable) sends nothing. Range edits do not create native undo history; synthetic events have `isTrusted: false` |
+| `typeChars(target, chars, deadline?)` | `type` with `slowly`: the key events of each character, with one task between characters in a contenteditable; `TIMEOUT` when `deadline` (epoch milliseconds) has passed immediately before the first key or at a yield, unless the last character was just typed (`tools/type.md`, step 3) |
 | `readBack(token)` | the text of the element a `fill` or `typeChars` typed into, without resolving the target again (`tools/type.md`, step 6); `REF_NOT_FOUND` when the element left the page |
-| `press(target?, key, modifierKeys)` | synthetic key events with the default action emulated (`tools/press_key.md`) |
+| `press(target?, key, modifierKeys)` | synthetic key events with the default action emulated (`tools/press_key.md`); contenteditable text insertion and Enter line breaks use the selected range and cancellable `beforeinput`/`input`, and select-all selects the editing host |
 | `kind(target)` | what `fill_form` sets: text, select (`multiple`), checkable (native radio, checked, through the label's control), file |
 | `select(target, values, {scroll, attempt})` | Playwright `selectOptions` |
 | `check(target, checked, {scroll, attempt})` | click if the state differs, then verify (`tools/fill_form.md`) |

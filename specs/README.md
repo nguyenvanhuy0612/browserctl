@@ -33,7 +33,7 @@ passed on the owner's Chrome).
 | Spec | Status |
 | --- | --- |
 | `architecture.md` (components, two lanes, reuse policy, invariants) | verified |
-| `dom-lane.md` (Playwright injected script in the extension, no debugger) | verified |
+| `dom-lane.md` (Playwright injected script in the extension, no debugger) | implemented |
 | `relay.md` (CDP lane: extension relay and Playwright) | verified |
 | `sessions.md` (sessions, tabs, attach lifecycle, banner policy) | verified |
 | `targets.md` (refs and selectors, shared by every element tool) | verified |
@@ -50,9 +50,9 @@ passed on the owner's Chrome).
 | `tools/get.md` | verified |
 | `tools/click.md` | verified |
 | `tools/hover.md` | verified |
-| `tools/type.md` | verified |
+| `tools/type.md` | implemented |
 | `tools/fill_form.md` | verified |
-| `tools/press_key.md` | verified |
+| `tools/press_key.md` | implemented |
 | `tools/wait_for.md` | verified |
 | `tools/take_screenshot.md` | verified |
 | `tools/file_upload.md` | verified |
@@ -63,11 +63,14 @@ passed on the owner's Chrome).
 | `tools/network_requests.md` | verified |
 | `tools/storage.md` | approved |
 | `tools/downloads.md` | approved |
+| [Static validation](#static-validation) | implemented |
 
 ## Review log
 
 | Date | Scope | Reviewer | Result |
 | --- | --- | --- | --- |
+| 2026-12-15 | Release candidate 1.0.6. Code Mode (`src/mcp/codemode.js`, its unit tests, the `browserctl-codemode` bin) moved off `main` to the local branch `feat/codemode`: no spec, a `node:vm` sandbox that host-realm functions escape, a timeout that does not cancel. Contenteditable follow-up in `tools/type.md` steps 2 and 3 and `dom-lane.md`: an insertion without a newline inside one text node edits it in place; `typeChars` yields one task per character in a contenteditable and stops at an absolute `deadline` (5 s plus 25 ms per character) with `TIMEOUT`; keys follow focus. New tests TYPE-E10, TYPE-E11 | owner direction (Code Mode to a feature branch; focus on agents controlling the browser with few bugs); reviewer subagent (read-only), four passes: focus policy, call deadline and cancellation, deadline origin, check placement and the last-character exception, all addressed; final verdict `spec delta approved`, no findings | Source: `node temp/editor-ab.mjs` through the owner's daemon on Chrome 156 (`chrome-4`), own background tabs on public demo pages, captured 2026-12-15. 1.0.5 runtime: Lexical `type` left the text unchanged, Draft.js `type` crashed the editor, Trix ignored Enter, ProseMirror and Slate passed. 1.0.6 runtime: Lexical, ProseMirror, Slate and Trix pass fill, refill, `slowly`, key and Enter; Draft.js passes fill and refill, not key by key (recorded in `tools/type.md`). Quill, CKEditor 5 and TipTap demos exposed no usable editor to the script: not measured. `slowly` cost 3 to 8 ms per character; 3000 characters hit the old fixed 10 s limit. TYPE-E10 fails with either fix disabled. `npm run preflight -- --live`: all gates passed (unit 99 pass; 548 spec IDs; live 382 pass, 0 fail, 0 skipped). Versions set to 1.0.6; `node scripts/preflight.js --release` all gates passed (versions 1.0.6). `BROWSERCTL_BROWSER=chrome-3 node tests/site/real-chrome.js` (the script now takes a browser alias, three browsers being connected): 7 pass, 5 fail, 1 informational; the five failures (SNAP-S01, TYPE-S01, HOV-S01, SCR-S01, CLICK-S01) all need a signed-in Facebook and the page was "Facebook – log in or sign up", while navigate, evaluate, the request log, the background screenshot, `read` on GitHub and status passed. The site check has therefore not passed, so `dom-lane.md`, `tools/type.md` and `tools/press_key.md` stay `implemented`. |
+| 2026-12-15 | Replace deprecated MCP `Server` construction with `McpServer` while retaining custom JSON Schema request handlers through its documented underlying `server`; remove runtime `execCommand` uses for contenteditable fill/type/Enter/select-all with cancellable Range edits; replace deprecated frameset interface access with prototype lookup by tag string | owner selected Range editing and accepted no native undo history; independent spec review, then author implementation | TypeScript deprecated-usage diagnostics 0; `npm run typecheck`, `npm test` (101 pass), and full `tests/live/dom-lane.test.js` (71 pass) passed. TYPE-E07..E09 and KEY-E08 cover event payloads, trust, Range behavior, undo and newline/cancellation cases. The five untagged Code Mode unit tests reported by the spec-ID script at that point left `main` the same day (next row). |
 | 2026-12-15 | Remove `console` tool and `console-shim.js` (`evaluate` and `run` cover Console work statelessly without background buffers or `chrome://extensions` Errors spam); tighten passive extension/daemon storage (`dialog-shim.js` unarmed `onbeforeunload`, `events.js` empty initial `watched` set, `connection.js` no offline queueing while daemon is `down`, `CdpLane` no passive `Log.enable` / `state.console`); drop `/v1` prefix from daemon HTTP API (`/tools`, `/tools/<name>`, `/sessions/<id>`, `/sessions/<id>/heartbeat`) and harden `client.js` status checks | owner direction and agent audit | Spec-first update across `architecture.md`, `actions.md`, `dom-lane.md`, `interface.md`, `sessions.md`, `tools/run.md`, extension, daemon, tests, and external skill callers. |
 | 2026-12-14 | Release 1.0.4: unified `lane` (`"auto"`, `"dom"`, `"cdp"` replacing `trusted`), `console` (passive `document_start` ring buffer + resource errors + full stack + `docId` + CDP merge), `storage` (`chrome.cookies` incl. `HttpOnly`, Incognito `storeId`, CHIPS `partitionKey`), `downloads` (`list`/`wait`/`cancel` ignoring stale historical items), `evaluate` (`arg`, `frame`, `init`, `action`, `wait`, closed-shadow-root CDP piercing, >16 MB chunking, Web-types serializer), `network_requests` (DOM request bodies, OOPIF + binary `bodyBase64` response capture, `O(N)` FIFO correlation, `types`/`status`/`since`/`limit`/`clear`), `wait_for` (`network` string or `{url, method, status}`), `tabs` (`select: false` + full tab list), stateless `urlMatcher`, and per-tab memory cleanup | independent review and owner design direction | Fixed boot-time console drop, stale historical download match in `downloads wait`, stateful `/g`/`/y` and path collision in `urlMatcher`, pre-existing OOPIF capture race and binary UTF-8 corruption in `NetworkCapture`, per-tab memory cleanup on close/release/detach, `Log.enable` + `Network.enable` re-attach hooks, `run-worker` Web/binary serializer, and 256 MB server guard + `O(1)` call log byte estimation. All release gates verified with `node scripts/preflight.js --release`. |
 | 2026-11-23 | Who may call the daemon (`interface.md`, `errors.md` `REQUEST_REFUSED`, `architecture.md` invariant 8), after a private security report: web pages ran tools through `POST /v1/tools/*` (`Access-Control-Allow-Origin: *`, no check) and could open `/extension` and `/cdp` sockets. Host check, `Origin` refused on every path but `/health` and `/extension` (extension origins only there), no `Access-Control-Allow-Origin` except `/health` to an extension. The reporter's token and `Content-Type` suggestions not adopted (reasons in the spec's left-out list) | independent reviewer subagent (read-only): no high findings, 1 medium (the extension's `/health` probe under limited site access), 8 low (Host comparison details, empty `Origin`, missing test cases, exact hint, left-out items, owner approval of invariant 8); all addressed in the spec and tests; the owner approved invariant 8 and the direction (no token) on 2026-11-23 | API-U11, API-U12 and API-E05 seen failing on 1.0.2 (E05: the page opened a tab and read the answer). Then: `npm run preflight -- --live` all gates passed (unit 71 pass; 510 spec IDs; live 371 pass, 0 fail, 0 skipped, sequential); live again at `--test-concurrency=3`: 367 pass, 0 fail, 4 skipped (window without OS focus: SHOT-E01, SHOT-E03, SCR-E03, AR-077) in 341 s (327 s before). The owner's daemon restarted on this tree: the released extension 1.0.2 (`chrome-5`) reconnected through the `Origin` check and a curl post with `Origin: http://evil.example` got 403; `node tests/site/real-chrome.js` 11 pass, 0 fail, 2 informational, so the three specs are `verified`. The reporter's follow-up the same day (SSRF through another local service, other OS users, other extensions, no state-changing GET, `Content-Type`) is answered in the spec's left-out list; the owner chose no token for now. |
@@ -89,6 +92,38 @@ passed on the owner's Chrome).
 | 2026-11-14 | `tools/snapshot.md` compaction rule 3 (noise removal, SNAP-U05 to U09) and SNAP-E06 (iframe in a shadow root, `targets.md`) | author self-review, no independent reviewer | Driven by measured defects on Facebook, OpenStreetMap, MDN and HN (`temp/snapshot-review/snapshot-plan.md`, findings 2, 3, 4, 8, 14, 19). Unit tests red-green; SNAP-E06 verified failing without the runtime fix. An independent review is still due for the whole snapshot revision (S1 to S3). |
 
 2026-11-14: the owner approved the tool list and the architecture; all specs set to `approved`.
+
+## Static validation
+
+Status: implemented
+
+`npm run preflight` always runs lint, typecheck, and deprecated-API checks, including with
+`--live` or `--release`. Report each as its own gate; any failed gate makes preflight exit nonzero.
+
+- `npm run lint` runs `biome lint --error-on-warnings` with `biome.json`. Biome supports the
+  full Node.js range in `package.json`. Lint `.js` files in `src/`, `extension/`, `scripts/` and
+  `tests/`, excluding `extension/generated/`, `tests/fixtures/`, `tests/**/artifacts/` and
+  `tests/benchmark/runs/`. Enable `noUnreachable`, `noFallthroughSwitchClause` and
+  `noUnsafeFinally`, not the recommended preset, undefined-global checks or formatting rules.
+  Errors and warnings fail the command; it does not rewrite files.
+- `npm run typecheck` keeps the existing `jsconfig.json` type check.
+- `npm run check:deprecations` runs `node scripts/check-deprecations.js` from the project root.
+  The script takes no arguments and reads `jsconfig.json` in its working directory. Scan its input
+  files plus JavaScript under `extension/runtime/` if that directory exists (including the dialog
+  shim, which is not part of the ordinary type check). Use the installed TypeScript language
+  service's `getSuggestionDiagnostics`, retaining diagnostics marked `reportsDeprecated`. Print
+  the relative source path, one-based line and column, and TypeScript message for each finding.
+  Findings and unreadable or invalid project configurations exit 1. A clean run exits 0 and
+  reports the number of files checked. An unused `@deprecated` declaration or plain text mentioning
+  the tag does not fail it.
+
+## Tests
+
+| ID | Kind | Case | Asserts |
+| --- | --- | --- | --- |
+| DEP-U01 | unit | a deprecated declaration is imported and called from an extra runtime script; a non-deprecated function is also called | failing exit and a deprecation diagnostic at the caller; no finding on the current API |
+| DEP-U02 | unit | an unused deprecated declaration and a plain-text `@deprecated` mention | successful exit with no deprecation findings |
+| DEP-U03 | unit | malformed project configuration | failing exit and a TypeScript configuration diagnostic |
 
 ## Implementation state (2026-11-15)
 

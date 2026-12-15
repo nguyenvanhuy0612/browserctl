@@ -17,7 +17,8 @@
   const owner = getOwnPropertyDescriptor(window, "onbeforeunload") ? window : typeof Window !== "undefined" ? Window.prototype : window;
   const handler = getOwnPropertyDescriptor(owner, "onbeforeunload");
   const bodyProto = typeof HTMLBodyElement !== "undefined" ? HTMLBodyElement.prototype : null;
-  const frameSetProto = typeof HTMLFrameSetElement !== "undefined" ? HTMLFrameSetElement.prototype : null;
+  const frameSetTag = /** @type {string} */ ("frameset");
+  const frameSetProto = Object.getPrototypeOf(document.createElement(frameSetTag));
   const bodyOwn = bodyProto ? getOwnPropertyDescriptor(bodyProto, "onbeforeunload") : undefined;
   const frameSetOwn = frameSetProto ? getOwnPropertyDescriptor(frameSetProto, "onbeforeunload") : undefined;
 

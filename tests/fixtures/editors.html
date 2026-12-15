@@ -1,19 +1,68 @@
 <!doctype html><html><head><meta charset="utf-8"><title>Editors</title></head>
 <body>
 <div id="lex" contenteditable="true" role="textbox" aria-label="Async editor" style="min-height:40px;border:1px solid #999"><p><br></p></div>
-<form id="f"><input id="q" aria-label="Query"></form>
+<div id="range-editor" contenteditable="true" aria-label="Range editor">old</div>
+<div id="fast" contenteditable="true" aria-label="Fast path editor" style="min-height:20px"></div>
+<div id="slow" contenteditable="true" aria-label="Slow editor" style="min-height:20px"></div>
+<form id="f"><input id="q" aria-label="Query"><input id="cancel" aria-label="Cancel input" value="old"></form>
 <script nonce="fixture">
 window.__log = [];
-// Like Lexical: the editor owns its model. It takes what the browser inserted, empties the DOM at once,
-// and renders the model a microtask later, so a read right after the input event sees no text.
+// Like Lexical: the editor cancels beforeinput and renders its model a microtask later.
 const lex = document.getElementById('lex');
 let model = '';
-lex.addEventListener('input', () => {
-  model = lex.innerText.replace(/\n+$/, '');
+lex.addEventListener('beforeinput', (event) => {
+  event.preventDefault();
+  model = event.data ?? '';
   lex.innerHTML = '<p><br></p>';
   queueMicrotask(() => { const p = document.createElement('p'); p.textContent = model; lex.replaceChildren(p); });
 });
+const rangeEditor = document.getElementById('range-editor');
+rangeEditor.addEventListener('focus', () => {
+  const selection = window.getSelection();
+  if (selection?.rangeCount) selection.collapseToEnd();
+});
+rangeEditor.addEventListener('beforeinput', (event) => {
+  __log.push(`range before ${event.inputType} ${JSON.stringify(event.data)} ${window.getSelection()?.toString() ?? ''} ${event.isTrusted}`);
+});
+rangeEditor.addEventListener('input', (event) => {
+  __log.push(`range input ${event.inputType} ${JSON.stringify(event.data)} ${rangeEditor.querySelectorAll('br').length} ${event.isTrusted}`);
+});
+// Like Lexical's fast path: the editor cancels beforeinput only while its own text node is not
+// rendered; otherwise it lets the insertion happen, reads its text node back on input, and its
+// next render (a microtask later) drops every node it did not create.
+const fast = document.getElementById('fast');
+const fastText = document.createTextNode('');
+let fastModel = '';
+let fastDirty = false;
+function fastRender() {
+  fastDirty = true;
+  // two microtasks deep: only a task boundary between keys is late enough
+  queueMicrotask(() => queueMicrotask(() => {
+    fastText.data = fastModel;
+    fast.replaceChildren(fastText);
+    window.getSelection()?.collapse(fastText, fastModel.length);
+    fastDirty = false;
+  }));
+}
+fast.addEventListener('beforeinput', (event) => {
+  if (event.inputType === 'deleteContentBackward') { event.preventDefault(); fastModel = ''; fastRender(); return; }
+  if (event.inputType !== 'insertText' || fastDirty || window.getSelection()?.anchorNode === fastText) return;
+  event.preventDefault();
+  fastModel += event.data ?? '';
+  fastRender();
+});
+fast.addEventListener('input', () => {
+  if (window.getSelection()?.anchorNode === fastText) fastModel = fastText.data;
+  fastRender();
+});
+// An editor whose key handler blocks the page for 400 ms.
+document.getElementById('slow').addEventListener('keydown', () => { const until = performance.now() + 400; while (performance.now() < until); });
 const q = document.getElementById('q');
+q.addEventListener('keydown', (event) => { if (event.key === 'Enter') __log.push('query key Enter'); });
+const cancel = document.getElementById('cancel');
+cancel.addEventListener('beforeinput', (event) => { event.preventDefault(); __log.push(`cancel before ${event.inputType} ${JSON.stringify(event.data)}`); });
+cancel.addEventListener('input', () => __log.push('cancel input'));
+cancel.addEventListener('change', () => __log.push('cancel change'));
 document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); __log.push('submitted ' + q.value); q.value = ''; });
 </script>
 </body></html>

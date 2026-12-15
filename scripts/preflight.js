@@ -46,8 +46,14 @@ function counts(output) {
 gate("build", () => {
   run(npm, ["run", "build"]);
 });
+gate("lint", () => {
+  run(npm, ["run", "lint"]);
+});
 gate("typecheck", () => {
   run(npm, ["run", "typecheck"]);
+});
+gate("deprecated APIs", () => {
+  run(npm, ["run", "check:deprecations"]);
 });
 gate("unit tests", () => counts(run(npm, ["test"])));
 gate("spec IDs", () => {

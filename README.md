@@ -240,9 +240,14 @@ Tests and release gates:
 ```bash
 npm test               # unit tests, no browser
 npm run test:live      # live tests in Chrome for Testing (run `npx playwright-core install chromium` once)
-npm run typecheck
+npm run lint           # correctness lint; no formatting or automatic fixes
+npm run typecheck      # check JavaScript and JSDoc types
+npm run check:deprecations  # fail on API uses TypeScript marks as deprecated
 npm run preflight      # every release gate; add -- --live for the live suites
 ```
+
+Preflight runs lint, type checking, and deprecation checks even without `--live`. Lint skips
+generated code and test fixtures.
 
 To test on installed Google Chrome instead of Chrome for Testing, set `BROWSERCTL_TEST_BROWSER`
 to its executable path. The harness installs the unpacked extension into a fresh temporary profile

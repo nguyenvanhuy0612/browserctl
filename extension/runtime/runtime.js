@@ -349,6 +349,94 @@
     if (change) element.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  /** A task boundary that Chrome does not throttle in background tabs, unlike timers. */
+  function nextTask() {
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve(undefined);
+      };
+      channel.port2.postMessage(0);
+    });
+  }
+
+  /** @param {Element} element */
+  function editingHost(element) {
+    let host = /** @type {HTMLElement} */ (element);
+    while (host.parentElement?.isContentEditable) host = host.parentElement;
+    return host;
+  }
+
+  /** @param {Range} range */
+  function selectRange(range) {
+    const selection = document.getSelection();
+    if (!selection) return;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  /** @param {HTMLElement} element @param {boolean} selectContents */
+  function selectionRange(element, selectContents) {
+    const range = document.createRange();
+    const selection = document.getSelection();
+    if (selectContents) {
+      range.selectNodeContents(element);
+    } else if (selection?.rangeCount && element.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+      const current = selection.getRangeAt(0);
+      range.setStart(current.startContainer, current.startOffset);
+      range.setEnd(current.endContainer, current.endOffset);
+    } else {
+      range.selectNodeContents(element);
+      range.collapse(false);
+    }
+    selectRange(range);
+    return range;
+  }
+
+  /** @param {Range} range @param {string} text */
+  function replaceRangeText(range, text) {
+    const node = range.startContainer;
+    if (node === range.endContainer && node.nodeType === Node.TEXT_NODE && text && !text.includes("\n")) {
+      // as native typing does: editors that read their own text node back drop a foreign one
+      const start = range.startOffset;
+      /** @type {Text} */ (node).replaceData(start, range.endOffset - start, text);
+      range.setStart(node, start + text.length);
+      range.collapse(true);
+      selectRange(range);
+      return;
+    }
+    range.deleteContents();
+    const fragment = document.createDocumentFragment();
+    const lines = text.split("\n");
+    lines.forEach((line, index) => {
+      if (index) fragment.append(document.createElement("br"));
+      if (line) fragment.append(document.createTextNode(line));
+    });
+    const last = fragment.lastChild;
+    if (last) {
+      range.insertNode(fragment);
+      range.setStartAfter(last);
+    }
+    range.collapse(true);
+    selectRange(range);
+  }
+
+  /** @param {Element} element @param {string} inputType @param {string | null} data */
+  function dispatchBeforeInput(element, inputType, data) {
+    return element.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType, data }));
+  }
+
+  /** @param {Element} element @param {string} text @param {"insertText" | "insertLineBreak"} [inputType] @param {string | null} [data] @returns {boolean} */
+  function insertContentEditable(element, text, inputType = "insertText", data = text) {
+    const host = editingHost(element);
+    const range = selectionRange(host, false);
+    if (!dispatchBeforeInput(host, inputType, data)) return false;
+    replaceRangeText(range, inputType === "insertLineBreak" ? "\n" : text);
+    inputEvents(host, inputType, data);
+    return true;
+  }
+
   /** @param {Element} element */
   function editableTarget(element) {
     const injected = state.injected;
@@ -361,6 +449,22 @@
     const element = resolve(target);
     const resolved = describe(element);
     actionable(element, { scroll, attempt });
+    if (/** @type {HTMLElement} */ (element).isContentEditable) {
+      const editable = editableTarget(element);
+      const host = editingHost(editable);
+      const text = value.replace(/\r\n?/g, "\n");
+      host.focus({ preventScroll: true });
+      if (text === "" && readValue(host) === "") return { resolved, value: "", via: "none" };
+      const range = selectionRange(host, true);
+      const inputType = text === "" ? "deleteContentBackward" : "insertText";
+      const data = text === "" ? null : text;
+      const applied = dispatchBeforeInput(host, inputType, data);
+      if (applied) {
+        replaceRangeText(range, text);
+        inputEvents(host, inputType, data);
+      }
+      return { resolved, value: readValue(host), via: applied ? "range" : "prevented", readBack: readBackToken(host) };
+    }
     let result;
     try {
       result = state.injected.fill(element, value);
@@ -373,28 +477,21 @@
     // clearing a field that is already empty sends no events (specs/tools/type.md, step 3)
     if (value === "" && readValue(editable) === "") return { resolved, value: "", via: "none" };
     /** @type {HTMLElement} */ (editable).focus({ preventScroll: true });
-    if (/** @type {HTMLElement} */ (editable).isContentEditable) {
-      document.execCommand("selectAll");
-      if (value === "") document.execCommand("delete");
-      else document.execCommand("insertText", false, value);
-      return { resolved, value: readValue(editable), via: "execCommand", readBack: readBackToken(editable) };
-    }
     const field = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (editable);
-    field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: value }));
+    if (!dispatchBeforeInput(field, "insertText", value)) return { resolved, value: readValue(field), via: "prevented" };
     setNativeValue(field, value);
     inputEvents(field, "insertText", value, true);
     return { resolved, value: readValue(field), via: "setter" };
   }
 
-  /** @param {Element} element @param {string} text */
+  /** @param {Element} element @param {string} text @returns {boolean} */
   function insertText(element, text) {
     if (/** @type {HTMLElement} */ (element).isContentEditable) {
-      document.execCommand("insertText", false, text);
-      return;
+      return insertContentEditable(element, text);
     }
-    if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) return;
-    const allowed = element.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: text }));
-    if (!allowed) return;
+    if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) return false;
+    const allowed = dispatchBeforeInput(element, "insertText", text);
+    if (!allowed) return false;
     const start = element.selectionStart ?? element.value.length;
     const end = element.selectionEnd ?? element.value.length;
     setNativeValue(element, element.value.slice(0, start) + text + element.value.slice(end));
@@ -404,6 +501,7 @@
       // input types without selection (email, number)
     }
     inputEvents(element, "insertText", text);
+    return true;
   }
 
   /**
@@ -453,18 +551,22 @@
       const textInput = /** @type {any} */ (document.createEvent("TextEvent"));
       textInput.initTextEvent("textInput", true, true, window, key.text);
       if (!element.dispatchEvent(textInput)) return "prevented";
-      insertText(element, key.text);
-      return "insertText";
+      return insertText(element, key.text) ? "insertText" : "prevented";
     }
     if ((flags.ctrlKey || flags.metaKey) && name.toLowerCase() === "a") {
       if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) element.select();
-      else document.execCommand("selectAll");
+      else {
+        const rangeRoot = element instanceof HTMLElement && element.isContentEditable ? editingHost(element) : document.body ?? document.documentElement;
+        if (rangeRoot) selectionRange(rangeRoot, true);
+      }
       return "selectAll";
     }
     if (name === "Enter") {
-      if (element instanceof HTMLTextAreaElement || /** @type {HTMLElement} */ (element).isContentEditable) {
-        insertText(element, "\n");
-        return "newline";
+      if (element instanceof HTMLTextAreaElement) {
+        return insertText(element, "\n") ? "newline" : "prevented";
+      }
+      if (/** @type {HTMLElement} */ (element).isContentEditable) {
+        return insertContentEditable(element, "", "insertLineBreak", null) ? "newline" : "prevented";
       }
       if (element instanceof HTMLInputElement && element.form) {
         element.form.requestSubmit();
@@ -528,13 +630,26 @@
     /** @type {HTMLElement} */ (next).focus();
   }
 
-  /** @param {{target: string, chars: {key: string, code: string, keyCode: number, text: string, location: number}[]}} params */
-  function typeChars({ target, chars }) {
+  /** @param {{target: string, chars: {key: string, code: string, keyCode: number, text: string, location: number}[], deadline?: number}} params */
+  async function typeChars({ target, chars, deadline = Infinity }) {
+    /** @param {number} typed */
+    const overdue = (typed) => new OpError("TIMEOUT", `typed ${typed} of ${chars.length} characters before the time limit; the page handles each key too slowly`);
     const element = resolve(target);
     actionable(element);
     const editable = editableTarget(element);
     /** @type {HTMLElement} */ (editable).focus({ preventScroll: true });
-    for (const key of chars) press({ key });
+    const singleLineInput = editable instanceof HTMLInputElement;
+    const richText = /** @type {HTMLElement} */ (editable).isContentEditable;
+    // after focus, whose handlers are the page's
+    if (Date.now() > deadline) throw overdue(0);
+    for (const [index, key] of chars.entries()) {
+      if (singleLineInput && key.key === "Enter") continue;
+      press({ key });
+      if (!richText) continue;
+      // an editor that renders its model asynchronously must have rendered before the next key
+      await nextTask();
+      if (Date.now() > deadline && index + 1 < chars.length) throw overdue(index + 1);
+    }
     return { resolved: describe(element), value: readValue(editable), readBack: readBackToken(editable) };
   }
 

@@ -626,7 +626,65 @@ describe("acting", () => {
     const form = await h.ok("fill_form", { fields: [{ target: "#lex", value: "second" }] }, s);
     assert.equal(form.fields[0].value, "second");
     assert.equal((await h.ok("type", { target: "#q", text: "hello", submit: true }, s)).value, "hello");
-    assert.deepEqual(await pageLog(h, s), ["submitted hello"]);
+    assert.deepEqual(await pageLog(h, s), ["query key Enter", "submitted hello"]);
+  });
+
+  test("TYPE-E07 contenteditable Range fill, caret insertion, line breaks, trust and undo", async () => {
+    const s = h.newSession();
+    await freshPage(h, s, "editors.html");
+    const filled = await h.ok("type", { target: "#range-editor", text: "One\nTwo" }, s);
+    assert.equal(filled.value, "One\nTwo");
+    assert.equal((await h.ok("press_key", { key: "!" }, s)).defaultAction, "insertText");
+    assert.equal((await h.ok("press_key", { key: "Enter" }, s)).defaultAction, "newline");
+    const afterEdits = (await h.ok("get", { target: "#range-editor" }, s)).value;
+    assert.deepEqual(await pageLog(h, s), [
+      `range before insertText ${JSON.stringify("One\nTwo")} old false`,
+      `range input insertText ${JSON.stringify("One\nTwo")} 1 false`,
+      `range before insertText ${JSON.stringify("!")}  false`,
+      `range input insertText ${JSON.stringify("!")} 1 false`,
+      "range before insertLineBreak null  false",
+      "range input insertLineBreak null 2 false",
+    ]);
+    await h.ok("press_key", { key: "ControlOrMeta+Z", lane: "cdp" }, s);
+    assert.equal((await h.ok("get", { target: "#range-editor" }, s)).value, afterEdits);
+  });
+
+  test("TYPE-E08 slowly normalizes a newline in a single-line input without Enter", async () => {
+    const s = h.newSession();
+    await freshPage(h, s, "editors.html");
+    const result = await h.ok("type", { target: "#q", text: "A\r\nB", slowly: true }, s);
+    assert.equal(result.value, "AB");
+    assert.deepEqual(await pageLog(h, s), []);
+  });
+
+  test("TYPE-E09 canceled beforeinput leaves a text input and its later events untouched", async () => {
+    const s = h.newSession();
+    await freshPage(h, s, "editors.html");
+    const result = await h.ok("type", { target: "#cancel", text: "new" }, s);
+    assert.equal(result.value, "old");
+    assert.deepEqual(await pageLog(h, s), [`cancel before insertText ${JSON.stringify("new")}`]);
+  });
+
+  test("TYPE-E10 an editor that reads its own text node back keeps every character", async () => {
+    const s = h.newSession();
+    await freshPage(h, s, "editors.html");
+    assert.equal((await h.ok("type", { target: "#fast", text: "gamma 3", slowly: true }, s)).value, "gamma 3");
+    assert.equal((await h.ok("press_key", { key: "x" }, s)).defaultAction, "insertText");
+    const state = await h.ok("evaluate", { function: "() => [document.getElementById('fast').childNodes.length, document.getElementById('fast').textContent]" }, s);
+    assert.deepEqual(state.value, [1, "gamma 3x"]);
+  });
+
+  test("TYPE-E11 slowly stops at its time budget and types nothing afterwards", async () => {
+    const s = h.newSession();
+    await freshPage(h, s, "editors.html");
+    const r = await h.call("type", { target: "#slow", text: "x".repeat(20), slowly: true }, s);
+    assert.equal(r.error.code, "TIMEOUT");
+    assert.match(r.error.message, /typed \d+ of 20 characters before the time limit/);
+    const length = "() => document.getElementById('slow').textContent.length";
+    const typed = (await h.ok("evaluate", { function: length }, s)).value;
+    assert.ok(typed > 0 && typed < 20, String(typed));
+    await sleep(1000);
+    assert.equal((await h.ok("evaluate", { function: length }, s)).value, typed);
   });
 
   test("TYPE-E02 slowly types key by key", async () => {
@@ -636,6 +694,15 @@ describe("acting", () => {
     assert.equal(r.value, "ab");
     const log = await pageLog(h, s);
     assert.ok(log.includes("name a") && log.includes("name ab"), String(log));
+  });
+
+  test("KEY-E08 Ctrl+A selects a contenteditable editing host", async () => {
+    const s = h.newSession();
+    await freshPage(h, s, "editors.html");
+    await h.ok("type", { target: "#range-editor", text: "One\nTwo" }, s);
+    assert.equal((await h.ok("press_key", { target: "#range-editor", key: "Control+A" }, s)).defaultAction, "selectAll");
+    await h.ok("press_key", { key: "X" }, s);
+    assert.equal((await h.ok("get", { target: "#range-editor" }, s)).value, "X");
   });
 
   test("FORM-E01 / FORM-E02 / FORM-U01 fill_form sets text, checkbox, select; stops at the failing field", async () => {
