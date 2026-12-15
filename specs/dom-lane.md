@@ -62,7 +62,6 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 | `historyGo(delta)` | `history.go` for `navigate` back and forward |
 | `mark(target, {control?})` / `unmark(nonce)` | the one-time marker for the CDP lane (`targets.md`) |
 | `armDialogs(policy)` / `dialogLog(since)` | the dialog shim channel below |
-| `consoleLog(since)` / `consoleClear()` | the console shim CustomEvent channel (`tools/console.md`) |
 
 - A call that reaches a document while it is being replaced (a navigation; Chrome: "Frame with
   ID 0 was removed", measured 2026-11-15 in Playwright CL-067: about one run in three) is repeated
@@ -80,15 +79,6 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
   `{ __bctlChunked: true, id, length }`; the service worker reads 16 MB slices and deletes the
   staging entry before returning the assembled value.
 
-## Console
-
-- `console-shim.js` runs in the MAIN world at `document_start` in every frame. It passively records
-  `console.log/info/warn/error/debug` (calling the original methods unchanged), uncaught `error`
-  events (with stack traces), capture-phase resource load failures (`<script>`, `<img>`, `<link>`),
-  `unhandledrejection`, and `securitypolicyviolation` into a 500-entry closure ring buffer tagged
-  with a per-document `docId` (zero DOM mutations and zero observable side effects on unowned tabs).
-  The isolated runtime reads or clears the buffer synchronously via a `CustomEvent` channel.
-
 ## Dialogs
 
 - `dialog-shim.js` runs in the MAIN world at `document_start` in every frame. It replaces
@@ -97,12 +87,14 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 - The daemon arms every owned tab after each document load with the tab's policy
   (`tools/handle_dialog.md`; default: `alert` accepted, `confirm` and `prompt` dismissed). Every
   dialog is logged and reported by the action that opened it.
-- The policy and the log travel through attributes on `<html>`, the only channel between the
-  isolated and the MAIN world.
-- `beforeunload`: in an armed document the shim makes `BeforeUnloadEvent.preventDefault()`, the
+- The policy and the log travel through attributes on `<html>`, and `armDialogs` dispatches a
+  `__bctl_dialog_arm` `CustomEvent` on `window` so `beforeunload` interception arms lazily.
+- `beforeunload`: in an armed document (installed lazily when `armDialogs` arms the document using
+  intrinsics captured at `document_start`, so unowned pages keep native unwrapped
+  `BeforeUnloadEvent` and `onbeforeunload` descriptors and hostile pages cannot make the shim throw
+  into `chrome://extensions` Errors) the shim makes `BeforeUnloadEvent.preventDefault()`, the
   `returnValue` setter and a value returned by an `onbeforeunload` handler no-ops (a handler set
-  on `window`, on `document.body`, or by the `<body onbeforeunload>` attribute, which the shim
-  wraps at `DOMContentLoaded`), so
+  on `window`, on `document.body`, or by the `<body onbeforeunload>` attribute), so
   the page's handlers still run (drafts saved on unload are kept) but Chrome never asks "Leave
   site?" and the tab leaves the page. Measured 2026-11-15 on Chrome for Testing 158: after real
   input, Chrome queues a background tab's `beforeunload` dialog until the user activates the tab,
@@ -134,6 +126,7 @@ returns `{ok: true, ...}` or `{ok: false, code, message}`; checks are one try, t
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
 | DOM-U01 | unit | a `dom.call` answered "frame removed" once in the main frame; the same in a child frame | the call is repeated and succeeds; `REF_NOT_FOUND` |
+| DOM-U02 | unit | `dialog-shim.js` in an unarmed document vs an armed document whose page poisoned `Object.defineProperty` and `EventTarget.prototype.addEventListener` | unarmed keeps native `BeforeUnloadEvent` and `onbeforeunload` descriptors untouched; armed wraps `onbeforeunload` and neutralizes its return value without throwing |
 | DOM-E01 | live | first operation on a fresh document | runtime injected once, operation works |
 | DOM-E02 | live | operation after navigation | re-injected |
 | DOM-E03 | live | page deletes `window.Node`, overrides `addEventListener` | operations unaffected |

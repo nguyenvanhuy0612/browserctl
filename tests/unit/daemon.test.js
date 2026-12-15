@@ -82,7 +82,7 @@ test("SES-U06 an idle session ends: debugger detached, tabs kept", async () => {
 
 test("SES-U10 heartbeats keep a session past the idle limit; without them it ends; an unknown session is not created", async () => {
   const d = await daemon({ sessionIdleMs: 150 });
-  const beat = async (/** @type {string} */ id) => (await fetch(`http://127.0.0.1:${d.port}/v1/sessions/${id}/heartbeat`, { method: "POST" })).json();
+  const beat = async (/** @type {string} */ id) => (await fetch(`http://127.0.0.1:${d.port}/sessions/${id}/heartbeat`, { method: "POST" })).json();
   await d.call("status", {}, "hb");
   for (let i = 0; i < 4; i++) {
     await new Promise((r) => setTimeout(r, 70));
@@ -736,6 +736,116 @@ test("DOM-U01 a call that meets a document being replaced is repeated on the new
   assert.equal((await d.call("get", { target: "f3e1" })).error.code, "REF_NOT_FOUND");
 });
 
+test("DOM-U02 dialog-shim leaves unarmed pages untouched and survives poisoned globals when armed", async () => {
+  const vmMod = await import("node:vm");
+  const shimSource = fs.readFileSync(path.resolve("extension/runtime/dialog-shim.js"), "utf8");
+  /** @type {Map<string, Function[]>} */
+  const winListeners = new Map();
+  /** @type {Map<string, Function[]>} */
+  const docListeners = new Map();
+  let rawWindowHandler = /** @type {any} */ (null);
+  const nativeWindowDesc = {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return rawWindowHandler;
+    },
+    set(/** @type {any} */ fn) {
+      rawWindowHandler = fn;
+    },
+  };
+  function FakeEvent() {}
+  let prevented = false;
+  FakeEvent.prototype.preventDefault = function () {
+    prevented = true;
+  };
+  function FakeBeforeUnloadEvent() {}
+  Object.setPrototypeOf(FakeBeforeUnloadEvent.prototype, FakeEvent.prototype);
+  let assignedReturnValue = "";
+  const nativeReturnDesc = {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return assignedReturnValue;
+    },
+    set(/** @type {string} */ v) {
+      assignedReturnValue = v;
+    },
+  };
+  Object.defineProperty(FakeBeforeUnloadEvent.prototype, "returnValue", nativeReturnDesc);
+  function FakeBody() {}
+  Object.defineProperty(FakeBody.prototype, "onbeforeunload", { ...nativeWindowDesc });
+  function FakeFrameSet() {}
+  Object.defineProperty(FakeFrameSet.prototype, "onbeforeunload", { ...nativeWindowDesc });
+
+  const docEl = { dataset: /** @type {Record<string, string>} */ ({}) };
+  const fakeDoc = {
+    documentElement: docEl,
+    readyState: "loading",
+    addEventListener(/** @type {string} */ type, /** @type {Function} */ fn) {
+      docListeners.set(type, [...(docListeners.get(type) ?? []), fn]);
+    },
+  };
+  const fakeWin = {
+    alert: () => "native-alert",
+    confirm: () => true,
+    prompt: () => "native-prompt",
+    addEventListener(/** @type {string} */ type, /** @type {Function} */ fn) {
+      winListeners.set(type, [...(winListeners.get(type) ?? []), fn]);
+    },
+    dispatchEvent(/** @type {{type: string}} */ ev) {
+      for (const fn of winListeners.get(ev.type) ?? []) fn(ev);
+    },
+  };
+  Object.defineProperty(fakeWin, "onbeforeunload", nativeWindowDesc);
+
+  const ctx = vmMod.createContext({
+    window: fakeWin,
+    Window: function FakeWindow() {},
+    document: fakeDoc,
+    Event: FakeEvent,
+    BeforeUnloadEvent: FakeBeforeUnloadEvent,
+    HTMLBodyElement: FakeBody,
+    HTMLFrameSetElement: FakeFrameSet,
+    Object,
+    JSON,
+    Math,
+    Date,
+    String,
+  });
+  vmMod.runInContext(shimSource, ctx);
+
+  // 1. Unarmed document: BeforeUnloadEvent and window.onbeforeunload descriptors stay native
+  assert.equal(Object.getOwnPropertyDescriptor(fakeWin, "onbeforeunload")?.set, nativeWindowDesc.set);
+  assert.equal(Object.getOwnPropertyDescriptor(FakeBeforeUnloadEvent.prototype, "returnValue")?.set, nativeReturnDesc.set);
+  assert.equal(docListeners.has("DOMContentLoaded"), false);
+
+  // 2. Page sets window.onbeforeunload and then poisons addEventListener (DOM-E03 hostile page)
+  let ranCount = 0;
+  /** @type {any} */ (fakeWin).onbeforeunload = () => {
+    ranCount += 1;
+    return "leave?";
+  };
+  fakeDoc.addEventListener = () => {
+    throw new Error("no listeners today");
+  };
+  fakeWin.addEventListener = () => {
+    throw new Error("no listeners today");
+  };
+
+  // 3. Arming lazily via __bctl_dialog_arm does not throw, wraps handler, and suppresses prompt return value
+  docEl.dataset.bctlDialogPolicy = JSON.stringify({ alert: "accept", confirm: "dismiss", prompt: "dismiss", scope: "always" });
+  assert.doesNotThrow(() => fakeWin.dispatchEvent({ type: "__bctl_dialog_arm" }));
+  assert.equal(typeof rawWindowHandler, "function");
+  assert.equal(rawWindowHandler({}), undefined);
+  assert.equal(ranCount, 1);
+  const buEvent = /** @type {any} */ (new FakeBeforeUnloadEvent());
+  buEvent.preventDefault();
+  buEvent.returnValue = "stay";
+  assert.equal(prevented, false);
+  assert.equal(assignedReturnValue, "");
+});
+
 /**
  * A raw HTTP request, so the test controls Host and Origin (fetch does not let it set Host).
  * @param {number} port @param {string} method @param {string} pathname @param {Record<string, string>} [headers] @param {string} [body]
@@ -793,10 +903,10 @@ test("API-U11 HTTP: a web Origin or a foreign Host is refused before routing; lo
   const json = { "content-type": "application/json" };
   const port = d.port;
   const calls = [
-    ["POST", "/v1/tools/tabs", JSON.stringify({ action: "list" }), 200],
-    ["GET", "/v1/tools", undefined, 200],
-    ["POST", "/v1/sessions/probe/heartbeat", undefined, 200],
-    ["DELETE", "/v1/sessions/probe", undefined, 200],
+    ["POST", "/tools/tabs", JSON.stringify({ action: "list" }), 200],
+    ["GET", "/tools", undefined, 200],
+    ["POST", "/sessions/probe/heartbeat", undefined, 200],
+    ["DELETE", "/sessions/probe", undefined, 200],
     ["GET", "/nowhere", undefined, 404],
   ];
   const origins = ["http://evil.example", "null", "", "chrome-extension://x"];
@@ -820,7 +930,7 @@ test("API-U11 HTTP: a web Origin or a foreign Host is refused before routing; lo
       assert.equal(refused.headers["access-control-allow-origin"], undefined, what);
     }
   }
-  const heartbeat = await raw(port, "POST", "/v1/sessions/web/heartbeat");
+  const heartbeat = await raw(port, "POST", "/sessions/web/heartbeat");
   assert.equal(heartbeat.body.known, false, "a refused call creates no session");
   const log = fs.readFileSync(path.join(d.home, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.ok(log.some((l) => l.session === "local"), "local calls are logged");

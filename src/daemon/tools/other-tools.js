@@ -515,7 +515,7 @@ export const network_requests = {
 export const run = {
   name: "run",
   description:
-    "Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.",
+    'Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, page.on("console" | "pageerror"), or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome\'s debugging bar while running.',
   inputSchema: {
     type: "object",
     properties: { code: { type: "string", minLength: 1 }, timeout: { type: "number", minimum: 1, maximum: 600, default: 60 }, tab },

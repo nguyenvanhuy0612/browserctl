@@ -28,7 +28,6 @@ const WORKER = path.join(path.dirname(fileURLToPath(import.meta.url)), "run-work
  *   pages: Map<number, import("playwright-core").Page>,
  *   claiming: Promise<unknown>,
  *   network: NetworkCapture,
- *   console: Map<number, {seq: number, messages: {seq: number, level: string, text: string, url?: string, line?: number, at: number, source: string}[]}>,
  *   initScripts: Set<number>,
  * }} BrowserState
  * @typedef {{
@@ -113,19 +112,14 @@ export class CdpLane {
       pages: new Map(),
       claiming: Promise.resolve(),
       network,
-      console: new Map(),
       initScripts: new Set(),
     };
     state = created;
     attachments.onReattach(async (tabId) => {
-      if (created.pages.has(tabId) || created.console.has(tabId)) {
-        await attachments.send(tabId, undefined, "Log.enable", {}).catch(() => {});
-      }
       await network.restore(tabId);
     });
     link.on("debugger.event", (/** @type {any} */ e) => {
       network.onEvent(e);
-      this.#onConsoleEvent(created, e);
     });
     link.on("tabs.removed", (/** @type {{tabId?: number}} */ e) => {
       if (typeof e?.tabId === "number") this.#forgetTab(created, e.tabId);
@@ -162,7 +156,6 @@ export class CdpLane {
       page.setDefaultTimeout(5000);
       page.on("close", () => state.pages.delete(ref.tabId));
       page.on("dialog", (dialog) => this.#answer(ref, dialog).catch(() => {}));
-      state.attachments.send(ref.tabId, undefined, "Log.enable", {}).catch(() => {});
       state.pages.set(ref.tabId, page);
       return page;
     };
@@ -561,88 +554,6 @@ export class CdpLane {
     await page.addInitScript({ content: source });
   }
 
-  // ---------- console (CDP Runtime & Log) ----------
-
-  /** @param {TabRef} ref */
-  isAttached(ref) {
-    return Boolean(this.#states.get(ref.instanceId)?.attachments.isAttached(ref.tabId));
-  }
-
-  /** Ensures CDP Runtime and Log domains are enabled on `ref` so `console` can run on the CDP lane. @param {TabRef} ref */
-  async ensureConsole(ref) {
-    const state = this.#state(ref);
-    if (!state.console.has(ref.tabId)) state.console.set(ref.tabId, { seq: 0, messages: [] });
-    await state.attachments.enableRuntime(ref.tabId, undefined, {});
-    await state.attachments.send(ref.tabId, undefined, "Log.enable", {}).catch(() => {});
-  }
-
-  /** @param {TabRef} ref */
-  consoleMessages(ref) {
-    return [...(this.#states.get(ref.instanceId)?.console.get(ref.tabId)?.messages ?? [])];
-  }
-
-  /** @param {TabRef} ref */
-  clearConsole(ref) {
-    const bucket = this.#states.get(ref.instanceId)?.console.get(ref.tabId);
-    if (bucket) bucket.messages = [];
-  }
-
-  /** @param {BrowserState} state @param {{tabId: number, method: string, params: any}} e */
-  #onConsoleEvent(state, e) {
-    if (e.method !== "Runtime.consoleAPICalled" && e.method !== "Runtime.exceptionThrown" && e.method !== "Log.entryAdded") return;
-    let bucket = state.console.get(e.tabId);
-    if (!bucket) state.console.set(e.tabId, (bucket = { seq: 0, messages: [] }));
-    /** @type {{seq: number, level: string, text: string, url?: string, line?: number, at: number, source: string} | null} */
-    let entry = null;
-    if (e.method === "Runtime.consoleAPICalled") {
-      const rawType = String(e.params?.type ?? "log");
-      const level = rawType === "warning" ? "warn" : ["error", "warn", "info", "log", "debug"].includes(rawType) ? rawType : "log";
-      const args = Array.isArray(e.params?.args) ? e.params.args : [];
-      const text = args
-        .map((/** @type {any} */ a) => (a.value !== undefined ? String(a.value) : a.description !== undefined ? String(a.description) : String(a.type ?? "")))
-        .join(" ");
-      const frame = e.params?.stackTrace?.callFrames?.[0];
-      entry = {
-        seq: ++bucket.seq,
-        level,
-        text,
-        ...(frame?.url ? { url: String(frame.url) } : {}),
-        ...(typeof frame?.lineNumber === "number" ? { line: frame.lineNumber + 1 } : {}),
-        at: Date.now(),
-        source: "cdp.console",
-      };
-    } else if (e.method === "Runtime.exceptionThrown") {
-      const details = e.params?.exceptionDetails ?? {};
-      const text = String(details.exception?.description ?? details.text ?? "Uncaught exception");
-      entry = {
-        seq: ++bucket.seq,
-        level: "exception",
-        text,
-        ...(details.url ? { url: String(details.url) } : {}),
-        ...(typeof details.lineNumber === "number" ? { line: details.lineNumber + 1 } : {}),
-        at: Date.now(),
-        source: "cdp.exception",
-      };
-    } else if (e.method === "Log.entryAdded") {
-      const item = e.params?.entry ?? {};
-      const rawLevel = String(item.level ?? "info");
-      const level = rawLevel === "warning" ? "warn" : rawLevel === "verbose" ? "debug" : ["error", "warn", "info", "debug"].includes(rawLevel) ? rawLevel : "info";
-      entry = {
-        seq: ++bucket.seq,
-        level,
-        text: String(item.text ?? ""),
-        ...(item.url ? { url: String(item.url) } : {}),
-        ...(typeof item.lineNumber === "number" ? { line: item.lineNumber } : {}),
-        at: typeof item.timestamp === "number" ? Math.round(item.timestamp) : Date.now(),
-        source: "cdp.log",
-      };
-    }
-    if (entry) {
-      bucket.messages.push(entry);
-      if (bucket.messages.length > 500) bucket.messages.shift();
-    }
-  }
-
   // ---------- response bodies (delegated to NetworkCapture) ----------
 
   /** @param {TabRef} ref @param {boolean} on */
@@ -805,11 +716,10 @@ export class CdpLane {
     return this.#states.get(instanceId)?.attachments.list() ?? [];
   }
 
-  /** Drops all per-tab CDP caches (`pages`, `network` bodies, `console`, `initScripts`) and releases the relay. @param {BrowserState} state @param {number} tabId */
+  /** Drops all per-tab CDP caches (`pages`, `network` bodies, `initScripts`) and releases the relay. @param {BrowserState} state @param {number} tabId */
   #forgetTab(state, tabId) {
     state.pages.delete(tabId);
     state.network.forget(tabId);
-    state.console.delete(tabId);
     if (state.initScripts.delete(tabId)) state.attachments.unpin(tabId, "init");
     state.relay.release(tabId);
   }

@@ -1,18 +1,33 @@
 // @ts-check
 // Browser events forwarded to the daemon. Tab and navigation events cover every tab (a tab the
 // daemon does not own yet can join a session); network events only the tabs the daemon watches,
-// every tab until it first says which (specs/interface.md).
-import { emit, onDaemonEvent } from "./connection.js";
-import { guarded } from "./diag.js";
+// none until it first says which (specs/interface.md).
+import { connectionState, emit, onDaemonEvent, onPhaseChange } from "./connection.js";
+import { guarded, note } from "./diag.js";
 
-/** @type {Set<number> | null} */
-let watched = null;
+const WATCHED_KEY = "bctl.watched";
+/** @type {Set<number>} */
+let watched = new Set();
+let watchEpoch = 0;
+
 onDaemonEvent("watch", (/** @type {{tabIds: number[]}} */ data) => {
+  watchEpoch += 1;
   watched = new Set(data.tabIds);
+  const persist = data.tabIds.length
+    ? chrome.storage.session.set({ [WATCHED_KEY]: data.tabIds })
+    : chrome.storage.session.remove(WATCHED_KEY);
+  persist.catch((error) => note("events.persistWatched", error));
+});
+
+onPhaseChange((phase) => {
+  if (phase !== "down") return;
+  watchEpoch += 1;
+  watched.clear();
+  chrome.storage.session.remove(WATCHED_KEY).catch((error) => note("events.clearWatched", error));
 });
 
 /** @param {number} tabId */
-const isWatched = (tabId) => tabId >= 0 && (!watched || watched.has(tabId));
+const isWatched = (tabId) => tabId >= 0 && watched.has(tabId);
 
 /** @param {{tabId: number, frameId: number, url: string, timeStamp: number}} d */
 const nav = (d) => ({ tabId: d.tabId, frameId: d.frameId, url: d.url, at: d.timeStamp });
@@ -68,6 +83,16 @@ function extractRequestBody(body) {
 }
 
 export function listen() {
+  const epoch = watchEpoch;
+  chrome.storage.session
+    .get(WATCHED_KEY)
+    .then((stored) => {
+      if (epoch === watchEpoch && connectionState().phase !== "down" && Array.isArray(stored[WATCHED_KEY])) {
+        watched = new Set(stored[WATCHED_KEY]);
+      }
+    })
+    .catch((error) => note("events.loadWatched", error));
+
   chrome.tabs.onCreated.addListener(
     guarded("tabs.onCreated", (tab) =>
       emit("tabs.created", { tabId: tab.id, openerTabId: tab.openerTabId, windowId: tab.windowId, url: tab.pendingUrl ?? tab.url ?? "" }),

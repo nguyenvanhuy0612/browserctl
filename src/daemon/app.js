@@ -48,8 +48,6 @@ export class Daemon {
     this.requests = new Map();
     /** @type {Map<string, number>} */
     this.requestSeq = new Map();
-    /** @type {Map<string, {next: number, map: Map<string, number>}>} per-tab unified console seq across DOM + CDP */
-    this.consoleSeq = new Map();
     this.browsers.on("connected", (browser) => this.#onConnected(browser));
     this.browsers.on("event", (browser, name, data) => this.#onEvent(browser, name, data));
     this.sweeper = setInterval(() => this.sweep(), 60_000);
@@ -462,7 +460,6 @@ export class Daemon {
     const key = tabKey(ref.instanceId, ref.tabId);
     this.requests.delete(key);
     this.requestSeq.delete(key);
-    this.consoleSeq.delete(key);
     this.observers.delete(key);
     this.cdp?.forgetTab?.(ref);
   }

@@ -31,9 +31,9 @@ Depends on: `architecture.md`
 | CLI | `--session <name>`, default `cli` |
 | HTTP scripts | `X-Browserctl-Session` header, default `http` |
 
-- A session is created on its first request. It ends on `DELETE /v1/sessions/<id>` (the MCP server
+- A session is created on its first request. It ends on `DELETE /sessions/<id>` (the MCP server
   sends it on exit) or after `BROWSERCTL_SESSION_IDLE` seconds (default 300) without a request.
-  A heartbeat (`POST /v1/sessions/<id>/heartbeat`, `interface.md`) counts as a request for a
+  A heartbeat (`POST /sessions/<id>/heartbeat`, `interface.md`) counts as a request for a
   session that exists; it never creates one. The MCP server sends it every 60 s, so its session
   lives as long as its process and a killed process frees its tabs within the idle limit. A call
   in flight keeps its session alive however long it runs.

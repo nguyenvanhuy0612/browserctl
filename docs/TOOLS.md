@@ -233,7 +233,7 @@ Run JS in the page: "() => ...", "(arg) => ...", or "(el, arg) => ..." with targ
 
 ## `run`
 
-Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.
+Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, page.on("console" | "pageerror"), or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
@@ -256,18 +256,6 @@ List/filter network requests (filter matches URL, method, type, headers, or body
 | `body` | boolean | no | `false` |  |  |
 | `clear` | boolean | no | `false` |  |  |
 | `captureBodies` | boolean | no |  |  |  |
-| `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
-
-## `console`
-
-Read or clear console logs, exceptions, resource load errors, and CSP violations from a tab. Default lane "auto" runs without the debugger (merging CDP Log/Runtime if attached) and falls back to CDP on unscriptable pages.
-
-| Parameter | Type | Required | Default | Limits | Meaning |
-| --- | --- | --- | --- | --- | --- |
-| `levels` | `"error"`, `"warn"`, `"info"`, `"log"`, `"debug"`, `"exception"`, `"csp"`[] | no |  |  |  |
-| `filter` | string | no |  |  |  |
-| `clear` | boolean | no | `false` |  |  |
-| `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `storage`

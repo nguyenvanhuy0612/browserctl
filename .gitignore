@@ -4,6 +4,8 @@ npm-debug.log*
 
 # Local runtime artefacts
 .agents/
+.profile/
+.npm_token
 temp/
 .env
 *.log

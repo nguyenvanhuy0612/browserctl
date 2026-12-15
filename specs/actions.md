@@ -12,7 +12,7 @@ them out gives the behaviour the tools had before.
 | `timeout` | number (seconds) | 5 | 0 to 60 | `click`, `hover`, `type`, `fill_form`, `press_key` (with `target`), `scroll` (with `target`), `file_upload`, `get` | how long to wait for the target to exist and be actionable (visible, enabled, not covered, editable). 0 tries once |
 | `scroll` | string | `"auto"` | `"auto"`, `"center"`, `"none"` | `click`, `hover`, `type`, `fill_form` | `auto`: scroll the target into view only when its centre is outside the viewport; `center`: always scroll it to the middle first; `none`: never scroll, and fail with `TARGET_OUTSIDE_VIEWPORT` when it is outside |
 | `wait` | object | none | one condition of `wait_for` (`text`, `textGone`, `target` + `state`, `url`, `network` as URL string/regex or `{url?, method?, status?}`, `time`) plus its `timeout` (seconds, default 10) | `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`, `navigate`, `evaluate` | after the action has settled (`settle.md`), wait for the condition, so act-then-wait is one call |
-| `lane` | string | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`, `take_screenshot`, `evaluate`, `console` | `"auto"` runs in the DOM lane first and falls back to CDP when needed; `"dom"` forbids the debugger; `"cdp"` runs directly on the CDP lane |
+| `lane` | string | `"auto"` | `"auto"`, `"dom"`, `"cdp"` | `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `file_upload`, `take_screenshot`, `evaluate` | `"auto"` runs in the DOM lane first and falls back to CDP when needed; `"dom"` forbids the debugger; `"cdp"` runs directly on the CDP lane |
 
 ## `wait`
 

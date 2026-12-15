@@ -55,7 +55,7 @@ test("ACT-U01 wait needs exactly one condition; timeout and scroll are bounded",
   for (const name of ["click", "hover", "type", "fill_form", "press_key", "scroll", "file_upload", "navigate", "evaluate"]) {
     assert.ok(registry.get(name).inputSchema.properties.wait, `${name} has wait`);
   }
-  for (const name of ["click", "hover", "type", "fill_form", "press_key", "scroll", "file_upload", "take_screenshot", "evaluate", "console"]) {
+  for (const name of ["click", "hover", "type", "fill_form", "press_key", "scroll", "file_upload", "take_screenshot", "evaluate"]) {
     assert.ok(registry.get(name).inputSchema.properties.lane, `${name} has lane`);
   }
 });

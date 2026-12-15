@@ -17,7 +17,7 @@ const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
 /** Files that must ship, and patterns that must never ship (call logs, scratch, private docs). */
 const REQUIRED = ["package.json", "README.md", "LICENSE", "CHANGELOG.md", "docs/TOOLS.md", "src/mcp/main.js", "src/cli/main.js", "src/daemon/main.js", "extension/manifest.json", "extension/generated/pw-injected.js", "extension/generated/keyboard-layout.json"];
-const FORBIDDEN = [/^temp\//, /^tests\//, /^specs\//, /^docs\/internal\//, /\.jsonl(\.\d+)?$/, /\.log$/, /(^|\/)\.env$/, /\.tgz$/];
+const FORBIDDEN = [/^temp\//, /^tests\//, /^specs\//, /^docs\/internal\//, /^\.profile(\/|$)/, /^\.npm_token$/, /\.jsonl(\.\d+)?$/, /\.log$/, /(^|\/)\.env$/, /\.tgz$/];
 
 /** @type {{name: string, ok: boolean, detail: string}[]} */
 const results = [];

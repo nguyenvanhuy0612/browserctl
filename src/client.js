@@ -51,8 +51,12 @@ export async function ensureDaemon() {
 /** @returns {Promise<{name: string, description: string, inputSchema: any}[]>} */
 export async function listTools() {
   await ensureDaemon();
-  const res = await fetch(`${base}/v1/tools`);
-  return (await res.json()).tools;
+  const res = await fetch(`${base}/tools`);
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(body?.tools)) {
+    throw new Error(`the browserctl daemon on ${base} rejected GET /tools (HTTP ${res.status}); restart it with: browserctl daemon stop && browserctl daemon start`);
+  }
+  return body.tools;
 }
 
 /**
@@ -66,7 +70,7 @@ function post(tool, params, who) {
   const lost = () => new Error(`the daemon closed the connection during ${tool}; the call may have run, so check the page before repeating it`);
   return new Promise((resolve, reject) => {
     const request = http.request(
-      `${base}/v1/tools/${tool}`,
+      `${base}/tools/${tool}`,
       {
         method: "POST",
         headers: {
@@ -114,7 +118,7 @@ export async function callTool(tool, params, who) {
 /** Keeps the session alive while its client lives (specs/sessions.md). @param {string} session */
 export async function heartbeat(session) {
   try {
-    await fetch(`${base}/v1/sessions/${encodeURIComponent(session)}/heartbeat`, { method: "POST", signal: AbortSignal.timeout(2000) });
+    await fetch(`${base}/sessions/${encodeURIComponent(session)}/heartbeat`, { method: "POST", signal: AbortSignal.timeout(2000) });
   } catch {
     // the daemon is down; the next tool call starts it
   }
@@ -123,7 +127,7 @@ export async function heartbeat(session) {
 /** @param {string} session */
 export async function endSession(session) {
   try {
-    await fetch(`${base}/v1/sessions/${encodeURIComponent(session)}`, { method: "DELETE", signal: AbortSignal.timeout(2000) });
+    await fetch(`${base}/sessions/${encodeURIComponent(session)}`, { method: "DELETE", signal: AbortSignal.timeout(2000) });
   } catch {
     // the daemon is gone already
   }

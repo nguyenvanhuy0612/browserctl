@@ -68,7 +68,7 @@ The value `code` returns is the result.
 ## Tool description (what the agent reads)
 
 ```text
-Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.
+Run Playwright code for anything the other tools do not cover (drag, coordinates, routes/mocking, emulation, page.on("console" | "pageerror"), or raw CDP domains via await context.newCDPSession(page)). page, context and a persistent state object are in scope; return a value. Shows Chrome's debugging bar while running.
 ```
 
 ## Tests

@@ -76,7 +76,7 @@ test("API-E02 / API-E03 MCP server starts the daemon and registers every tool; e
     for (const word of [/label=/, /\btimeout\b/, /\bscroll\b/, /\bwait\b/, /\bget\b/, /pass tab/]) assert.match(init.result.instructions, word);
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const list = /** @type {any} */ (await rpc(2, "tools/list", {}));
-    assert.equal(list.result.tools.length, 22);
+    assert.equal(list.result.tools.length, 21);
     const budget = JSON.stringify(list.result.tools).length + init.result.instructions.length;
     assert.ok(budget < 26_000, `agent reading budget: ${budget} chars`);
     const call = /** @type {any} */ (await rpc(3, "tools/call", { name: "click", arguments: { selector: "#x" } }));
@@ -144,6 +144,22 @@ test("API-U09 the client never resends a call the daemon may have run; a refused
     await new Promise((r) => server.close(r));
     await assert.rejects(callTool("click", { target: "#x" }, who), /not running/);
     assert.equal(seen, 1);
+
+    // An older daemon answering 200 on /health and 404 on GET /tools fails with a clear restart hint
+    const httpMod = await import("node:http");
+    const stale = httpMod.createServer((req, res) => {
+      const code = req.url === "/health" ? 200 : 404;
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(code === 200 ? { ok: true, version: "1.0.4", protocol: 3 } : { ok: false, error: { code: "NOT_FOUND" } }));
+    });
+    const stalePort = await new Promise((resolve) => stale.listen(0, "127.0.0.1", () => resolve(/** @type {net.AddressInfo} */ (stale.address()).port)));
+    try {
+      process.env.BROWSERCTL_PORT = String(stalePort);
+      const { listTools: staleList } = /** @type {typeof import("../../src/client.js")} */ (await import(new URL("../../src/client.js?u09-stale", import.meta.url).href));
+      await assert.rejects(staleList(), /browserctl daemon stop && browserctl daemon start/);
+    } finally {
+      await new Promise((r) => stale.close(r));
+    }
   } finally {
     server.close();
     process.env.BROWSERCTL_PORT = saved.port;
@@ -154,7 +170,7 @@ test("API-U09 the client never resends a call the daemon may have run; a refused
 
 test("API-U01 the CLI and the HTTP registry list every tool and every parameter, nothing else", async () => {
   const expected = new Registry(tools).list();
-  const res = await fetch(`http://127.0.0.1:${port}/v1/tools`);
+  const res = await fetch(`http://127.0.0.1:${port}/tools`);
   assert.deepEqual((await res.json()).tools, expected);
   const lines = (await cli("tools")).out.trim().split("\n");
   assert.equal(lines.length, expected.length);
