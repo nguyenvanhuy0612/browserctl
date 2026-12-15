@@ -782,6 +782,9 @@ test("DOM-U02 dialog-shim leaves unarmed pages untouched and survives poisoned g
   const fakeDoc = {
     documentElement: docEl,
     readyState: "loading",
+    createElement(/** @type {string} */ name) {
+      return name === "frameset" ? Object.create(FakeFrameSet.prototype) : {};
+    },
     addEventListener(/** @type {string} */ type, /** @type {Function} */ fn) {
       docListeners.set(type, [...(docListeners.get(type) ?? []), fn]);
     },
@@ -806,7 +809,6 @@ test("DOM-U02 dialog-shim leaves unarmed pages untouched and survives poisoned g
     Event: FakeEvent,
     BeforeUnloadEvent: FakeBeforeUnloadEvent,
     HTMLBodyElement: FakeBody,
-    HTMLFrameSetElement: FakeFrameSet,
     Object,
     JSON,
     Math,

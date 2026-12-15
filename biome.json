@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "src/**/*.js",
+      "extension/**/*.js",
+      "scripts/**/*.js",
+      "tests/**/*.js",
+      "!!extension/generated",
+      "!!tests/fixtures",
+      "!!tests/**/artifacts",
+      "!!tests/benchmark/runs"
+    ]
+  },
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "noUnreachable": "error",
+        "noUnsafeFinally": "error"
+      },
+      "suspicious": {
+        "noFallthroughSwitchClause": "error"
+      }
+    }
+  }
+}

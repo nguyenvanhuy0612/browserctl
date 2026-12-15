@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.6
+
+Typing into rich-text editors. After updating:
+
+1. Restart the daemon and your MCP client: `browserctl daemon stop && browserctl daemon start`.
+2. Refresh the unpacked extension copy (`browserctl extension path`), then click **Reload** on `browserctl` in `chrome://extensions`. The wire protocol is unchanged (3).
+
+- **Contenteditable editing no longer uses the deprecated `document.execCommand`.** In the DOM lane, `type`, `fill_form` and `press_key` now edit with a `Range` and dispatch cancellable `beforeinput` and a matching `input`. Measured on Chrome 156 in background tabs on 2026-12-15, against the 1.0.5 runtime:
+
+  | Editor | 1.0.5 | 1.0.6 |
+  | --- | --- | --- |
+  | Lexical (`playground.lexical.dev`) | `type` left the text unchanged | `type`, `slowly`, keys and Enter work |
+  | Draft.js (`draftjs.org`) | `type` crashed the editor | `type` works; `slowly` is not covered (below) |
+  | Trix (`trix-editor.org`) | Enter was ignored | all work |
+  | ProseMirror, Slate | all work | all work |
+
+- **Typed text lands in the editor's own text node.** An insertion without a newline into a selection inside one text node edits that node in place, as native typing does; editors that read their text node back (Lexical) dropped a separate node.
+- **`type` with `slowly` waits one task between characters in a contenteditable**, so an editor that renders asynchronously has rendered before the next key. The wait is a `MessageChannel` message, which background tabs do not throttle.
+- **`type` with `slowly` has a time budget that grows with the text** (DOM lane): 5 s plus 25 ms per character, instead of one fixed 10 s limit that a 3,000-character text exceeded while the page went on typing. Past the budget the call fails with `TIMEOUT`, names how many characters were typed, and typing stops.
+- **Behaviour changes in the DOM lane:**
+  - Contenteditable edits fire untrusted events (`isTrusted: false`) and create no native undo history. Use `lane: "cdp"` when a page needs trusted input or undo.
+  - A page that cancels `beforeinput` on an input or textarea now keeps its value: `type` no longer overwrites it, and no `input` or `change` follows.
+  - `type` normalizes `\r\n` and `\r` to `\n`. With `slowly`, a newline in a single-line input is ignored instead of pressing Enter, so it cannot submit a form.
+  - Enter in a contenteditable dispatches `insertLineBreak` and inserts a `<br>`; `Control+A` / `Meta+A` selects the editing host. Backspace and Delete in a contenteditable are not emulated (`defaultAction: null`); use `lane: "cdp"`.
+- **Not covered:** Draft.js key by key (`slowly` loses the first character and the page throws). The default `type` works there, and `lane: "cdp"` types with real input.
+- **MCP server** is built on the SDK's `McpServer` instead of the deprecated `Server` class. The tool list and results are unchanged.
+- **Release gates:** `npm run lint` (Biome, correctness rules only) and `npm run check:deprecations` (TypeScript deprecation diagnostics) now run in `npm run preflight`.
+
 ## 1.0.5
 
 Bug-fix and API cleanup release. After updating:

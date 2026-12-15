@@ -2,10 +2,12 @@
 // Site checks (kind "site" in the specs) on the owner's real Chrome through the running daemon.
 // Harmless actions only: no posting, no sending, no Enter in search boxes. Every tab it opens is
 // closed at the end. Usage: node tests/site/real-chrome.js
+// With several browsers connected, name one: BROWSERCTL_BROWSER=chrome-3 (an alias from `tabs list`).
 import fs from "node:fs";
 
 const base = `http://127.0.0.1:${process.env.BROWSERCTL_PORT ?? 8765}`;
 const session = `site-${Date.now()}`;
+const browser = process.env.BROWSERCTL_BROWSER;
 /** @type {{id: string, pass: boolean | null, detail: unknown}[]} */
 const results = [];
 
@@ -30,6 +32,7 @@ const refIn = (snapshot, pattern) => /\[ref=((?:f\d+)?e\d+)\]/.exec(snapshot.spl
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
 try {
+  if (browser) await call("tabs", { action: "new", browser, select: false });
   let t = Date.now();
   const nav = await call("navigate", { url: "https://www.facebook.com/" });
   check("NAV-S01 Facebook home in a background tab", nav.ok && nav.settled, { ms: Date.now() - t, title: nav.title, error: nav.error });
@@ -100,7 +103,7 @@ try {
     error: click.error,
   });
 
-  const gh = await call("tabs", { action: "new", url: "https://github.com/microsoft/playwright" });
+  const gh = await call("tabs", { action: "new", url: "https://github.com/microsoft/playwright", ...(browser ? { browser } : {}) });
   const read = await call("read", { main: true, maxChars: 4000 });
   check("READ-S01 GitHub repository page, main content", read.ok && /Playwright/.test(read.text) && !/Sign in/.test(read.text.slice(0, 300)), {
     total: read.total,

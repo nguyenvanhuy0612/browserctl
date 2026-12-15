@@ -1,6 +1,6 @@
 # `press_key`
 
-Status: verified (2026-11-14: common parameters from `actions.md`)
+Status: implemented (2026-12-15: Range-based contenteditable edits; native undo is not preserved)
 Depends on: `actions.md`, `dom-lane.md`, `targets.md`, `settle.md`, `errors.md`
 
 ## Purpose
@@ -37,17 +37,22 @@ names Playwright knows: `Ctrl` → `Control`, `Cmd` and `Command` → `Meta`, `O
 
    | Key | Default action performed |
    | --- | --- |
-   | printable character | insert it at the caret (as `type` with `slowly`) |
+   | printable character | insert it at the caret (as `type` with `slowly`); in contenteditable, use the selected range and cancellable `beforeinput`/`input` as in `type.md` |
+   | `Enter` in a textarea | insert a newline |
+   | `Enter` in contenteditable | dispatch cancellable `beforeinput` (`insertLineBreak`, `data: null`); when not canceled, insert a `<br>`, collapse the selection after it, and dispatch matching `input` |
    | `Enter` in an input of a form | `form.requestSubmit()` |
    | `Enter` / `Space` on a button, link, `role=button` | `click` |
    | `Tab` / `Shift+Tab` | move focus to the next / previous focusable element |
-   | `Backspace` / `Delete` in a text field | delete the selection or one character |
-   | `Control+A` / `Meta+A` in a text field | select all |
+   | `Backspace` / `Delete` in an input or textarea | delete the selection or one character |
+   | `Control+A` / `Meta+A` in a text field | select all; in contenteditable, select the editing host's contents; with no focused text field, select the document body |
+   | `Backspace` / `Delete` in contenteditable | not emulated; `defaultAction: null`, use `lane: "cdp"` |
    | `Escape` | none (handlers only) |
    | arrows, `PageUp`/`PageDown`, `Home`/`End` outside text fields | scroll the page or the focused scroller |
 
-   Other default actions (caret movement by arrows inside text, IME, browser shortcuts) are not
-   emulated; the hint for a key with no visible effect names `lane: "cdp"`.
+   For an emulated text insertion, `beforeinput` cancellation prevents the value update and `input`
+   event; the reported `defaultAction` is `"prevented"`. Other default actions (caret movement by arrows
+   inside text, IME, browser shortcuts) are not emulated; the hint for a key with no visible effect
+   names `lane: "cdp"`.
 3. CDP lane: Playwright `keyboard.press`.
 4. Settle; return.
 
@@ -88,6 +93,7 @@ real keyboards.
 | KEY-E03 | live | Escape closes a modal listening to `keydown` | modal gone |
 | KEY-E04 | live | handler calls `preventDefault` on Enter | no submit; `defaultAction: "prevented"` |
 | KEY-E05 | live | ArrowDown in a listbox with a keydown handler | selection moves |
+| KEY-E08 | live | `Control+A` on contenteditable, then printable key | the editor's contents are selected and replaced |
 | KB-003, KB-009, KB-010, KB-013..KB-017, KB-025, KB-027, KB-030, KB-038, KB-041 | live | Playwright keyboard cases (KB-009, KB-010 as chords: there is no key-hold parameter) | both lanes |
 | KB-002 | live | arrows move the caret inside a textarea, Shift+arrows select | CDP lane only (caret movement is not emulated, step 2) |
 | KEY-E06 | live | playwright-mcp `cli-keyboard.spec.ts` "press": click a textbox by ref, then `h` without `target` | the snapshot shows the textbox with value `h` |

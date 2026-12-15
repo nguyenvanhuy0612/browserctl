@@ -150,8 +150,10 @@ export const type = {
         if (useCdp) r = await cdp(daemon).type(ref, p);
         else if (p.slowly) {
           await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: p.target, value: "", scroll: p.scroll, attempt }, { frameId }), ms);
-          r = await daemon.dom(ref, "typeChars", { target: p.target, chars: charsOf(p.text) }, { frameId });
-        } else r = await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: p.target, value: p.text, scroll: p.scroll, attempt }, { frameId }), ms);
+          const chars = charsOf(p.text.replace(/\r\n?/g, "\n"));
+          const budgetMs = 5_000 + 25 * chars.length;
+          r = await daemon.dom(ref, "typeChars", { target: p.target, chars, deadline: Date.now() + budgetMs }, { frameId, timeoutMs: budgetMs + 5_000 });
+        } else r = await daemon.retrying((attempt) => daemon.dom(ref, "fill", { target: p.target, value: p.text.replace(/\r\n?/g, "\n"), scroll: p.scroll, attempt }, { frameId }), ms);
         if (!useCdp) r = { ...r, value: await typedValue(daemon, ref, r, frameId) };
         if (p.submit) await pressKey(daemon, ref, { key: "Enter", target: p.target, useCdp, timeout: p.timeout });
         return r;

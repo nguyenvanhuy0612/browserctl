@@ -4,7 +4,7 @@
 // (specs/interface.md).
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { callTool, endSession, heartbeat, listTools } from "../client.js";
@@ -24,11 +24,11 @@ const session = `mcp-${randomUUID()}`;
 const who = { session, client: "mcp" };
 
 const version = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
-const server = new Server({ name: "browserctl", version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+const server = new McpServer({ name: "browserctl", version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listTools() }));
+server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listTools() }));
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+server.server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const result = await callTool(request.params.name, request.params.arguments ?? {}, who);
   return { content: toolContent(request.params.name, result), isError: !result.ok };
 });

@@ -1,6 +1,6 @@
 {
   "name": "browserctl-mcp",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Browser control for AI agents in the user's real Chrome, through an MV3 extension and a local daemon.",
   "keywords": [
     "mcp",
@@ -39,7 +39,9 @@
     "prepack": "npm run build",
     "test": "node --test tests/unit/*.test.js",
     "test:live": "node --test --test-concurrency=1 tests/live/*.test.js",
+    "lint": "biome lint --error-on-warnings",
     "typecheck": "tsc -p jsconfig.json",
+    "check:deprecations": "node scripts/check-deprecations.js",
     "docs": "node scripts/tools-doc.js",
     "preflight": "node scripts/preflight.js",
     "daemon": "node src/daemon/main.js"
@@ -51,6 +53,7 @@
     "ws": "8.22.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@types/chrome": "0.3.7",
     "@types/node": "26.6.6",
     "@types/ws": "8.18.2",
