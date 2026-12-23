@@ -12,6 +12,13 @@ const INPUT_TIMEOUT_MS = 5000;
 let attached = null;
 /** @type {Map<number, Promise<unknown>>} */
 const inputQueues = new Map();
+/** @type {() => Promise<boolean>} */
+let isPaused = async () => false;
+
+/** Registers a callback to verify paused state right after attach (specs/extension-ui.md). @param {() => Promise<boolean>} fn */
+export function setPausedChecker(fn) {
+  isPaused = fn;
+}
 
 async function load() {
   if (attached) return attached;
@@ -54,8 +61,30 @@ export async function attach({ tabId }) {
   }
   set.add(tabId);
   await save();
+  if (await isPaused()) {
+    await detach({ tabId });
+    throw Object.assign(new Error("The user paused browserctl in the extension popup."), { code: "PAUSED" });
+  }
   const { targetInfo } = /** @type {any} */ (await chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo"));
   return { targetInfo };
+}
+
+/** Detaches every attached tab (used when the user clicks Stop in the popup). @param {string} [reason] */
+export async function detachAll(reason = "paused") {
+  const set = await load();
+  const ids = [...set];
+  for (const tabId of ids) {
+    set.delete(tabId);
+    inputQueues.delete(tabId);
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch {
+      // Already detached or closed.
+    }
+    emit("debugger.detached", { tabId, reason });
+  }
+  await save();
+  return { detached: ids.length };
 }
 
 /** @param {{tabId: number}} params */

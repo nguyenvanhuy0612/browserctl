@@ -7,6 +7,7 @@ import { BctlError, toBctlError } from "../errors.js";
 import { tabKey } from "../sessions.js";
 import { cdp, checkWait, lane, shouldFallbackToCdp, statusMatcher, tab, target, urlMatcher, waitCondition } from "./common.js";
 import { afterWait } from "./read-tools.js";
+import { countPdfPages, safeFileName, saveUniqueFile } from "./save-utils.js";
 
 const CHUNK_THRESHOLD = 16 * 1024 * 1024;
 const NETWORK_TYPES = ["document", "xhr", "script", "stylesheet", "image", "media", "font", "websocket", "other"];
@@ -508,6 +509,28 @@ export const network_requests = {
     const sliced = limit > 0 ? matched.slice(-limit) : matched;
     const requests = [...sliced].reverse().map((r) => ({ id: r.id, method: r.method, url: r.url, type: normalizeRequestType(r.type), status: r.status, ms: r.ms }));
     return { lane: capturing ? "cdp" : "dom", requests, total: matched.length, capturingBodies: capturing };
+  },
+};
+
+/** @type {import("../registry.js").Tool} */
+export const pdf = {
+  name: "pdf",
+  description: "Save the current page as a PDF file (CDP lane). Returns path, pages, and bytes.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: { type: "string", minLength: 1, description: "Destination file path (overwrites when given)." },
+      landscape: { type: "boolean", default: false },
+      printBackground: { type: "boolean", default: true },
+      tab,
+    },
+  },
+  async handler(p, { daemon, session }) {
+    const ref = await daemon.tab(session, p.tab);
+    const { buffer, title } = await cdp(daemon).pdf(ref, p);
+    const defaultName = `${safeFileName(String(title || "").replace(/\s+/g, " "), "page")}.pdf`;
+    const saved = saveUniqueFile(path.join(daemon.home, "out"), defaultName, buffer, p.path);
+    return { lane: "cdp", path: saved, pages: Math.max(1, countPdfPages(buffer)), bytes: buffer.length };
   },
 };
 

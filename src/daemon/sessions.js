@@ -18,7 +18,10 @@ export const DEFAULT_DIALOG_POLICY = Object.freeze({ alert: "accept", confirm: "
  *   closeTabsOnEnd: boolean,
  * }} Session
  */
-/** @typedef {{sessionId: string, kind: "owned" | "adopted", since: number, dialogPolicy: object}} Ownership */
+/** @typedef {{sessionId: string, kind: "owned" | "adopted", since: number, dialogPolicy: object, lastUrl?: string}} Ownership */
+
+/** Whether a URL is concrete enough to identify a tab across a browser reconnect (specs/sessions.md). @param {string | undefined} url */
+export const isTrackableUrl = (url) => typeof url === "string" && url.length > 0 && url !== "about:blank";
 
 /** @param {string} instanceId @param {number} tabId */
 export const tabKey = (instanceId, tabId) => `${instanceId}:${tabId}`;
@@ -119,6 +122,20 @@ export class Sessions {
     if (session) session.lastSeen = Date.now();
   }
 
+  /** Whether any tool call is currently in flight across all sessions. */
+  busy() {
+    return this.#inflight.size > 0;
+  }
+
+  /** Records the tab's latest non-empty URL for reconnect tab-ID reuse checks (specs/sessions.md). @param {string} instanceId @param {number} tabId @param {string | undefined} url */
+  recordUrl(instanceId, tabId, url) {
+    if (!isTrackableUrl(url)) return;
+    const owner = this.owners.get(tabKey(instanceId, tabId));
+    if (!owner || owner.lastUrl === url) return;
+    owner.lastUrl = url;
+    this.persist();
+  }
+
   /** @param {string} instanceId @param {number} tabId */
   ownerOf(instanceId, tabId) {
     return this.owners.get(tabKey(instanceId, tabId));
@@ -141,11 +158,19 @@ export class Sessions {
    * @param {string} instanceId
    * @param {number} tabId
    * @param {"owned" | "adopted"} kind
+   * @param {string} [url]
    */
-  own(session, instanceId, tabId, kind) {
+  own(session, instanceId, tabId, kind, url) {
     const key = tabKey(instanceId, tabId);
     const previous = this.owners.get(key);
-    this.owners.set(key, { sessionId: session.id, kind, since: Date.now(), dialogPolicy: previous?.dialogPolicy ?? { ...DEFAULT_DIALOG_POLICY } });
+    const lastUrl = isTrackableUrl(url) ? url : previous?.lastUrl;
+    this.owners.set(key, {
+      sessionId: session.id,
+      kind,
+      since: Date.now(),
+      dialogPolicy: previous?.dialogPolicy ?? { ...DEFAULT_DIALOG_POLICY },
+      ...(lastUrl ? { lastUrl } : {}),
+    });
     this.closed.delete(key);
     if (previous && previous.sessionId !== session.id) {
       const other = this.sessions.get(previous.sessionId);

@@ -76,9 +76,9 @@ test("API-E02 / API-E03 MCP server starts the daemon and registers every tool; e
     for (const word of [/label=/, /\btimeout\b/, /\bscroll\b/, /\bwait\b/, /\bget\b/, /pass tab/]) assert.match(init.result.instructions, word);
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
     const list = /** @type {any} */ (await rpc(2, "tools/list", {}));
-    assert.equal(list.result.tools.length, 21);
+    assert.equal(list.result.tools.length, 25);
     const budget = JSON.stringify(list.result.tools).length + init.result.instructions.length;
-    assert.ok(budget < 26_000, `agent reading budget: ${budget} chars`);
+    assert.ok(budget < 29_000, `agent reading budget: ${budget} chars`);
     const call = /** @type {any} */ (await rpc(3, "tools/call", { name: "click", arguments: { selector: "#x" } }));
     assert.equal(call.result.isError, true);
     assert.match(call.result.content[0].text, /INVALID_PARAMS/);
@@ -209,4 +209,223 @@ test("API-U06 extension path copies the extension into BROWSERCTL_HOME/extension
   const second = await cli("extension", "path");
   assert.equal(second.out.trim(), folder);
   assert.ok(!fs.existsSync(path.join(folder, "stray.js")));
+});
+
+test("API-U13 version replacement waits for in-flight calls and honors daemon.starting.json", async () => {
+  const { compareVersions, daemonStartingPath, ensureDaemon } = await import("../../src/client.js");
+  assert.equal(compareVersions("1.0.7", "1.0.6"), 1);
+  assert.equal(compareVersions("1.0.6", "1.0.7"), -1);
+  assert.equal(compareVersions("1.0.6", "1.0.6"), 0);
+  assert.equal(compareVersions("1.0.6", "1.0.6-rc.1"), 1);
+  assert.equal(compareVersions("1.0.6", "test"), 0);
+
+  const { Daemon } = await import("../../src/daemon/app.js");
+  const { startServer } = await import("../../src/daemon/server.js");
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "bctl-u13-"));
+  const oldDaemon = new Daemon({ home: tmpHome, version: "1.0.0", tools });
+  let shutdownCalled = false;
+  let serverPort = 0;
+  /** @type {import("node:http").Server} */
+  let oldServer;
+  oldServer = await startServer(oldDaemon, {
+    port: 0,
+    onShutdown: () => {
+      shutdownCalled = true;
+      oldServer.closeAllConnections();
+      oldServer.close();
+      oldDaemon.close();
+    },
+  });
+  serverPort = /** @type {net.AddressInfo} */ (oldServer.address()).port;
+  try {
+    // Simulate an in-flight call: shutdown must wait until it finishes.
+    oldDaemon.sessions.begin("inflight-sess");
+    let finishedBeforeShutdown = false;
+    setTimeout(() => {
+      finishedBeforeShutdown = true;
+      oldDaemon.sessions.finish("inflight-sess");
+    }, 120);
+
+    let spawned = 0;
+    /** @type {{server: import("node:http").Server | null}} */
+    const newHolder = { server: null };
+    const newDaemon = new Daemon({ home: tmpHome, version: "1.1.0", tools });
+    try {
+      await ensureDaemon({
+        clientVersion: "1.1.0",
+        targetBase: `http://127.0.0.1:${serverPort}`,
+        targetHome: tmpHome,
+        targetPort: serverPort,
+        spawn: () => {
+          spawned++;
+          startServer(newDaemon, { port: serverPort }).then((s) => (newHolder.server = s));
+        },
+      });
+      assert.equal(finishedBeforeShutdown, true, "shutdown waited for in-flight call");
+      assert.equal(shutdownCalled, true, "old daemon shut down");
+      assert.equal(spawned, 1, "new daemon spawned once");
+      const h = await (await fetch(`http://127.0.0.1:${serverPort}/health`)).json();
+      assert.equal(h.version, "1.1.0");
+      assert.equal(typeof h.pid, "number");
+    } finally {
+      newHolder.server?.closeAllConnections();
+      newHolder.server?.close();
+      newDaemon.close();
+    }
+
+    // Older client honors daemon-<port>.starting.json from a newer client instead of racing.
+    const freeP = await new Promise((resolve) => {
+      const s = net.createServer().listen(0, "127.0.0.1", () => {
+        const p = /** @type {net.AddressInfo} */ (s.address()).port;
+        s.close(() => resolve(p));
+      });
+    });
+    const startingFile = daemonStartingPath(tmpHome, freeP);
+    fs.writeFileSync(startingFile, JSON.stringify({ version: "2.0.0", pid: 999999, at: Date.now() }));
+    const newerDaemon = new Daemon({ home: tmpHome, version: "2.0.0", tools });
+    /** @type {{server: import("node:http").Server | null}} */
+    const newerHolder = { server: null };
+    setTimeout(() => {
+      startServer(newerDaemon, { port: freeP }).then((s) => (newerHolder.server = s));
+    }, 150);
+    let olderSpawned = 0;
+    try {
+      await ensureDaemon({
+        clientVersion: "1.0.6",
+        targetBase: `http://127.0.0.1:${freeP}`,
+        targetHome: tmpHome,
+        targetPort: freeP,
+        spawn: () => {
+          olderSpawned++;
+        },
+      });
+      assert.equal(olderSpawned, 0, "older client waited for newer daemon instead of spawning");
+    } finally {
+      newerHolder.server?.closeAllConnections();
+      newerHolder.server?.close();
+      newerDaemon.close();
+    }
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("API-U14 POST /daemon/shutdown refuses requests with Origin or invalid Host", async () => {
+  const { Daemon } = await import("../../src/daemon/app.js");
+  const { startServer } = await import("../../src/daemon/server.js");
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "bctl-u14-"));
+  const daemon = new Daemon({ home: tmpHome, version: "1.0.6", tools });
+  let shutDown = false;
+  const server = await startServer(daemon, { port: 0, onShutdown: () => (shutDown = true) });
+  const p = /** @type {net.AddressInfo} */ (server.address()).port;
+  try {
+    const withOrigin = await fetch(`http://127.0.0.1:${p}/daemon/shutdown`, {
+      method: "POST",
+      headers: { origin: "http://evil.example" },
+    });
+    assert.equal(withOrigin.status, 403);
+    assert.equal((await withOrigin.json()).error.code, "REQUEST_REFUSED");
+    assert.equal(shutDown, false);
+
+    // Invalid Host header via raw http.request
+    const httpMod = await import("node:http");
+    const badHostStatus = await new Promise((resolve, reject) => {
+      const req = httpMod.request({ host: "127.0.0.1", port: p, path: "/daemon/shutdown", method: "POST", headers: { host: `evil.example:${p}` } }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(badHostStatus, 403);
+    assert.equal(shutDown, false);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    daemon.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("API-U15 output cap truncates on newlines, capTail keeps newest lines, and toolContent caps unless unlimited", async () => {
+  const { cap, capTail, MAX_IMAGES, RESPONSE_CAP } = await import("../../src/mcp/output.js");
+  const { toolContent } = await import("../../src/mcp/content.js");
+  assert.equal(RESPONSE_CAP, 80_000);
+  assert.equal(MAX_IMAGES, 3);
+
+  const lines = Array.from({ length: 20 }, (_, i) => `line-${String(i).padStart(2, "0")}`).join("\n");
+  const cut = cap(lines, 50, "narrow it");
+  assert.match(cut, /\n… cut at \d+ of \d+ characters: narrow it$/);
+  assert.ok(cut.startsWith("line-00\n"));
+
+  const tail = capTail(lines, 50, "filter it");
+  assert.match(tail, /^… \d+ earlier characters cut: filter it\n/);
+  assert.ok(tail.endsWith("line-19"));
+
+  const huge = `${"a".repeat(90_000)}\nend`;
+  const cappedBlocks = /** @type {{text: string}[]} */ (toolContent("snapshot", { ok: true, url: "u", snapshot: huge }));
+  assert.equal(cappedBlocks.length, 2);
+  assert.ok(cappedBlocks[1].text.length < huge.length);
+  assert.match(cappedBlocks[1].text, /cut at \d+ of/);
+
+  const unlimitedBlocks = /** @type {{text: string}[]} */ (toolContent("snapshot", { ok: true, url: "u", snapshot: huge }, { unlimited: true }));
+  assert.equal(unlimitedBlocks[1].text, huge);
+
+  // Help returns its text in the second unescaped block
+  const helpBlocks = /** @type {{text: string}[]} */ (toolContent("help", { ok: true, tool: null, text: "# tools\n- click" }));
+  assert.equal(helpBlocks.length, 2);
+  assert.equal(helpBlocks[1].text, "# tools\n- click");
+
+  // Image cap with maxImages: 0 omits screenshot image with a note
+  const tmpImg = path.join(os.tmpdir(), `bctl-u15-${Date.now()}.png`);
+  fs.writeFileSync(tmpImg, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  try {
+    const omitted = toolContent("take_screenshot", { ok: true, path: tmpImg, mimeType: "image/png" }, { maxImages: 0 });
+    assert.equal(omitted.filter((b) => b.type === "image").length, 0);
+    assert.ok(omitted.some((b) => b.type === "text" && b.text.includes("image(s) omitted")));
+  } finally {
+    fs.rmSync(tmpImg, { force: true });
+  }
+});
+
+test("API-U16 MCP compact profile exposes the 13 core tools at substantially lower schema size", async () => {
+  const child = spawn(process.execPath, [path.join(root, "src/mcp/main.js")], {
+    env: { ...env, BROWSERCTL_MCP_PROFILE: "compact" },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  try {
+    let buffer = "";
+    /** @type {Map<number, (m: any) => void>} */
+    const waiting = new Map();
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      let i;
+      while ((i = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, i);
+        buffer = buffer.slice(i + 1);
+        const message = JSON.parse(line);
+        waiting.get(message.id)?.(message);
+      }
+    });
+    /** @param {number} id @param {string} method @param {object} params */
+    const rpc = (id, method, params) =>
+      new Promise((resolve) => {
+        waiting.set(id, resolve);
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      });
+    await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+    const list = /** @type {any} */ (await rpc(2, "tools/list", {}));
+    const names = list.result.tools.map((/** @type {any} */ t) => t.name);
+    assert.equal(names.length, 13);
+    assert.ok(names.includes("help") && names.includes("batch") && names.includes("click"));
+    assert.ok(!names.includes("storage") && !names.includes("pdf"));
+    const compactChars = JSON.stringify(list.result.tools).length;
+    const fullChars = JSON.stringify(new Registry(tools).list()).length;
+    assert.ok(compactChars < fullChars * 0.7, `compact (${compactChars}) should be well below full (${fullChars})`);
+    child.stdin.end();
+    await new Promise((r) => child.once("exit", r));
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
 });

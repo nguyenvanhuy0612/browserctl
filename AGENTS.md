@@ -12,3 +12,6 @@ browserctl is being rebuilt from scratch. Read `specs/README.md` before touching
 - Throwaway experiments live in `temp/` (git-ignored). `temp/spike/` holds the relay spike that
   the architecture is based on.
 - Owner only: `git commit`, `git push`, publishing, and version numbers.
+- Commit messages must never include `Co-authored-by:` / `Co-Authored-By:` trailers for AI
+  assistants (Claude, Copilot, Codex, Gemini, etc.) so GitHub Contributors reflects only human
+  contributors.

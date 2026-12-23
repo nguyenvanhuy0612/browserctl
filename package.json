@@ -1,15 +1,22 @@
 {
   "name": "browserctl-mcp",
-  "version": "1.0.6",
-  "description": "Browser control for AI agents in the user's real Chrome, through an MV3 extension and a local daemon.",
+  "version": "1.0.7",
+  "description": "browserctl — Chrome MCP server, CLI, and local HTTP API for AI agents to control your real Chrome browser locally in background tabs.",
   "keywords": [
+    "browserctl",
+    "browserctl-mcp",
     "mcp",
     "model-context-protocol",
+    "chrome-mcp",
+    "browser-mcp",
     "browser",
     "chrome",
+    "chrome-extension",
     "automation",
     "playwright",
-    "ai-agent"
+    "ai-agent",
+    "claude-code",
+    "cursor"
   ],
   "homepage": "https://github.com/nguyenvanhuy0612/browserctl#readme",
   "repository": {

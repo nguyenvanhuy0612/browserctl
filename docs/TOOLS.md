@@ -161,6 +161,18 @@ Scroll the page or a container (target), by direction and amount, or to: top | b
 | `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
+## `drag`
+
+Drag source element onto target element with real mouse input (CDP lane). Supports pointer and HTML5 drag-and-drop.
+
+| Parameter | Type | Required | Default | Limits | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string | yes |  |  | Ref or locator of the element to drag. |
+| `target` | string | yes |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
+| `timeout` | number | no | `5` | 0 to 60 | Seconds to wait for the target. |
+| `wait` | object | no |  | keys: text, textGone, target, state, url, network, time, timeout | Then wait for one wait_for condition. |
+| `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
+
 ## `wait_for`
 
 Wait for text to appear (text) or disappear (textGone), for target to become visible / hidden / attached / detached, for url to match, for a new network request (network), or for time seconds. timeout defaults to 10 s.
@@ -188,6 +200,17 @@ Screenshot the viewport, the full page (fullPage: true) or one element (target).
 | `format` | `"jpeg"`, `"png"` | no |  |  | Default: from path's extension, else jpeg. |
 | `path` | string | no |  |  | Absolute path to save to. |
 | `lane` | `"auto"`, `"dom"`, `"cdp"` | no | `"auto"` |  |  |
+| `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
+
+## `pdf`
+
+Save the current page as a PDF file (CDP lane). Returns path, pages, and bytes.
+
+| Parameter | Type | Required | Default | Limits | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `path` | string | no |  |  | Destination file path (overwrites when given). |
+| `landscape` | boolean | no | `false` |  |  |
+| `printBackground` | boolean | no | `true` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 
 ## `file_upload`
@@ -272,13 +295,35 @@ Read, set, delete, or clear Chrome cookies (including HttpOnly, Incognito, and p
 
 ## `downloads`
 
-List, wait for, or cancel Chrome downloads without the debugger.
+List, wait for, cancel Chrome downloads, or fetch a URL/target in the page context without the debugger.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `action` | `"list"`, `"wait"`, `"cancel"` | no | `"list"` |  |  |
+| `action` | `"list"`, `"wait"`, `"cancel"`, `"fetch"` | no | `"list"` |  |  |
 | `id` | integer | no |  | at least 0 |  |
 | `filter` | string | no |  |  |  |
 | `limit` | integer | no | `50` | at least 0 | Max items for list (0 = unlimited). |
 | `timeout` | number | no | `30` | 1 to 300 |  |
+| `url` | string | no |  |  | For fetch: absolute or relative URL to fetch in page. |
+| `target` | string | no |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
+| `path` | string | no |  |  | For fetch: destination file path. |
+| `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 | `browser` | string | no |  |  |  |
+
+## `batch`
+
+Run multiple tool steps in one call, stopping at the first error. Pass steps: [{tool, params}] or newline commands (e.g. click e5, type #q "hi", eval "() => /\d+/").
+
+| Parameter | Type | Required | Default | Limits | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `steps` | object[] | no |  | 1 to 50 items |  |
+| `commands` | string | no |  |  | Newline-separated command lines (eval keeps backslashes verbatim). |
+| `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
+
+## `help`
+
+Show concise usage for all tools, or full parameters and examples for one tool (pass tool).
+
+| Parameter | Type | Required | Default | Limits | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `tool` | string | no |  |  | Tool name for detailed parameters and examples. |

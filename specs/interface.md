@@ -8,9 +8,9 @@ Depends on: `architecture.md`, `sessions.md`, `errors.md`
 One module lists every tool: name, parameter schema (JSON Schema, from which validation, MCP
 `inputSchema`, CLI flags and `docs/TOOLS.md` are generated), handler, description. Nothing else
 defines a tool. Tool names are the spec file names: `status`, `tabs`, `navigate`, `snapshot`,
-`read`, `get`, `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `wait_for`,
-`take_screenshot`, `file_upload`, `handle_dialog`, `evaluate`, `run`, `network_requests`,
-`storage`, `downloads`.
+`read`, `get`, `click`, `hover`, `type`, `fill_form`, `press_key`, `scroll`, `drag`, `wait_for`,
+`take_screenshot`, `pdf`, `file_upload`, `handle_dialog`, `evaluate`, `run`, `network_requests`,
+`storage`, `downloads`, `batch`, `help`.
 
 Validation is strict: unknown parameters, wrong types and out-of-range values →
 `INVALID_PARAMS` listing the valid parameters. No aliases.
@@ -21,7 +21,8 @@ Listens on `127.0.0.1:8765` (`BROWSERCTL_PORT` to change).
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| `GET /health` | | `{ok: true, version, protocol}`; the extension probes this before opening its socket |
+| `GET /health` | | `{ok: true, version, protocol, pid}`; the extension probes this before opening its socket |
+| `POST /daemon/shutdown` | | `{ok: true, stopping: true}`; waits for in-flight tool calls (up to 60 s) then stops the daemon cleanly |
 | `GET /tools` | | the registry: names, schemas, descriptions |
 | `POST /tools/<name>` | the tool's parameters as JSON | `{ok: true, ...result}` or `{ok: false, error: {code, message, hint}}` |
 | `DELETE /sessions/<id>` | | ends the session (`sessions.md`) |
@@ -131,6 +132,7 @@ Left out, and why:
 | `BROWSERCTL_SESSION_IDLE` | daemon | `300` | seconds without a request or heartbeat before a session ends (`sessions.md`) |
 | `BROWSERCTL_AUTO_START` | clients | | `manual`: clients never start the daemon |
 | `BROWSERCTL_CLOSE_TABS` | clients | | `1`: send `X-Browserctl-Close-Tabs: 1`, so the session's tabs close when it ends |
+| `BROWSERCTL_MCP_PROFILE` | MCP server | `"full"` | `"full"` exposes every tool; `"compact"` exposes the core loop (`status`, `tabs`, `navigate`, `snapshot`, `read`, `get`, `click`, `type`, `fill_form`, `wait_for`, `evaluate`, `batch`, `help`) for lower per-turn schema token cost |
 
 ## MCP server
 
@@ -138,18 +140,24 @@ Left out, and why:
 - Starts the daemon if `/health` does not answer, then registers the tools from `GET /tools`.
 - Generates one session id at start; sends a heartbeat every 60 s and `DELETE /sessions/<id>` on exit.
 - A tool result is one text block with the JSON result. The long text of `snapshot` (its
-  `snapshot` field), of `read` (its `text` field), of `evaluate` when `value` is a string
+  `snapshot` field), of `read` (its `text` field), of `help` (its `text` field), of `evaluate` when `value` is a string
   longer than 1,000 characters, and of `network_requests` when `request.body` is a string
   longer than 1,000 characters leaves the JSON and follows as a second text block as it is, so its
   quotes and line breaks are not escaped (escaped YAML/text costs tokens and reads worse).
   `take_screenshot` adds an image block.
+- **Unified MCP output cap (`src/mcp/output.js`):** unless the caller explicitly passed
+  `maxChars: 0` or `limit: 0`, MCP text output is capped to `RESPONSE_CAP` (`80,000` characters)
+  so a single call never exceeds client ~25K-token tool-result limits. Long text blocks are cut
+  at a newline boundary (`cap()`) with a hint explaining how to narrow the read or pass
+  `maxChars: 0`; log-style text uses `capTail()` to keep the newest lines. At most `MAX_IMAGES`
+  (`3`) image blocks are returned per MCP response (extras are noted in text).
 - Server instructions (what the agent reads at connect): the loop in a few lines (`navigate` →
   `snapshot` → act with refs → read `outcome`), the target forms (`targets.md`), the common
   action parameters (`actions.md`), `get` and `read`, `0` = unlimited on `maxChars`/`limit`, `lane` (`"auto"`, `"dom"`, `"cdp"`), `storage`, `downloads`, `evaluate`
-  (`frame`, `init`, `action`), `run` (`page.on("console" | "pageerror")`, `context.newCDPSession(page)`), and that agents sharing the server open their own tab (`tabs({action: "new", select: false})`) and pass `tab`
+  (`frame`, `init`, `action`), `run` (`page.on("console" | "pageerror")`, `context.newCDPSession(page)`), `help` / `batch`, and that agents sharing the server open their own tab (`tabs({action: "new", select: false})`) and pass `tab`
   (`sessions.md`). They are budgeted with the tool descriptions; a preflight gate measures the total
-  (API-E02: under 26,000 characters; raised from 22,500 on 2026-12-14 for the upgraded `evaluate`,
-  `network_requests`, and new `storage`/`downloads` tools with full shared parameter descriptions preserved).
+  (API-E02: under 29,000 characters for the full profile, including `help`, `pdf`, `drag`, `batch`,
+  and `downloads` `fetch`).
 
 ## Clients
 
@@ -160,6 +168,15 @@ code a second time). It sends a call again only when the daemon refused the conn
 never reached it; then it starts the daemon (unless `BROWSERCTL_AUTO_START=manual`) and sends once
 more. A connection lost after the call was sent is an error saying the call may have run; it is
 never sent again, since a repeated click or `run` acts twice.
+
+**Automatic daemon version replacement:** when `ensureDaemon()` finds a running daemon via
+`GET /health`, it compares its own `package.json` version with `health.version` (semver comparison,
+non-semver treated as equal). If the client is strictly newer, it calls `POST /daemon/shutdown`
+(which waits for any in-flight call to complete), writes `$BROWSERCTL_HOME/daemon-<port>.starting.json`
+(`{version, pid, at}`, atomically via rename) so concurrent older clients wait up to 15 s instead
+of racing to respawn the old daemon, waits up to 10 s for the old daemon to exit, and starts the
+new daemon. An older client uses a newer running daemon without restarting it. `browserctl daemon
+stop` also tries `POST /daemon/shutdown` before falling back to `SIGTERM`.
 
 ## CLI
 
@@ -192,7 +209,7 @@ travel to the daemon or accumulate in background storage. A tab that joins a ses
 that names it; requests it made before that are not reported.
 
 Hello (first event): `{protocol, extensionVersion, instanceId, browser: {name, version},
-profileLabel, browserStartedAt, userScripts}`. `browserStartedAt` is set in
+profileLabel, browserStartedAt, userScripts, paused}`. `browserStartedAt` is set in
 `chrome.runtime.onStartup` and kept in `chrome.storage.session`, so it changes when the browser
 restarts, not when the service worker does. A `protocol` different from the daemon's →
 `EXTENSION_OUTDATED` on every call for that browser, with the reload instructions in the hint.
@@ -218,7 +235,7 @@ Methods (the extension's whole surface):
 | CDP | `debugger.attach`, `debugger.detach`, `debugger.send`, `debugger.list` |
 | diagnostics | `diag.read` (the in-memory diagnostics ring) |
 
-Events: `debugger.event`, `debugger.detached`, `tabs.created`, `tabs.removed`, `tabs.updated`,
+Events: `debugger.event`, `debugger.detached`, `browser.paused`, `tabs.created`, `tabs.removed`, `tabs.updated`,
 `nav.beforeNavigate`, `nav.committed`, `nav.domContentLoaded`, `nav.completed`,
 `nav.historyStateUpdated`, `nav.createdTarget` (a tab opened by a page, with its source tab even
 for `noopener` links), `nav.error`, `net.request` (from `webRequest`, the watched tabs),
@@ -263,3 +280,7 @@ agents use the tools (`architecture.md` reuse policy, and the probe runs).
 | API-E02 | live | MCP server start with no daemon | daemon started, tools registered; the instructions name the locator forms (`label=`), `timeout`, `scroll`, `wait` and `get` |
 | API-E03 | live | MCP server exit | session ended, attachments detached |
 | API-E04 | live | MCP server started with `BROWSERCTL_CLOSE_TABS=1` opens a tab, then exits; a second one without it | the first tab is closed, the second stays open |
+| API-U13 | unit | `compareVersions`, `POST /daemon/shutdown` waiting for an in-flight call, newer client replacing an older daemon while an older client honors `daemon-<port>.starting.json` | older daemon finishes its in-flight call and exits, newer client spawns and connects; older client waits for the newer daemon instead of racing |
+| API-U14 | unit | `POST /daemon/shutdown` with `Origin: http://evil.example` or invalid `Host` | 403 `REQUEST_REFUSED`, daemon stays running |
+| API-U15 | unit | `cap` newline truncation, `capTail` tail truncation, and `toolContent` enforcing `RESPONSE_CAP` (80,000 chars) and `MAX_IMAGES` (3) unless `unlimited: true` | newline-aligned cut with hint; newest lines kept by `capTail`; oversized MCP block truncated by default and preserved when `unlimited: true`; at most 3 images kept |
+| API-U16 | unit | MCP `tools/list` with `BROWSERCTL_MCP_PROFILE=compact` vs default `"full"` | compact profile returns the 13 core tools including `help` and `batch` at substantially lower schema size |

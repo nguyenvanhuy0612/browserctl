@@ -20,7 +20,9 @@ code is added here before any code returns it.
 | `EXTENSION_OUTDATED` | the extension's protocol version differs from the daemon's |
 | `NO_TAB` | the session has no current tab |
 | `TAB_NOT_OWNED` | the tab belongs to another session (the hint names `adopt` with `force: true`, `sessions.md`) or to none |
-| `TAB_CLOSED` | the tab closed before or during the call |
+| `TAB_CLOSED` | the tab closed before or during the call, or its Chrome tab ID was reused for a different URL after a browser restart |
+| `TAB_HIDDEN` | the tab stayed `document.visibilityState !== "visible"` in the CDP lane even after re-enabling focus emulation (`relay.md`); the hint offers `snapshot`/`read` in `lane: "dom"` or `tabs({action: "select", focus: true})` |
+| `PAUSED` | the user paused browserctl in the extension popup (`extension-ui.md`); the hint asks the user to click Resume |
 | `PAGE_UNSCRIPTABLE` | the page cannot be scripted by an extension (`chrome://`, Web Store, the PDF viewer, an error page) |
 | `INVALID_TARGET` | the selector does not parse |
 | `REF_NOT_FOUND` | the ref's element is gone, or the tab navigated since the snapshot that gave it |

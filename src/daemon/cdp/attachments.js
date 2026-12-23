@@ -104,6 +104,9 @@ export class Attachments extends EventEmitter {
    * @param {number} tabId
    */
   async ensure(tabId) {
+    if (this.#browser.paused) {
+      throw new BctlError("PAUSED", "the user paused browserctl in the extension popup");
+    }
     if (this.#browser.debuggerCanceled) {
       throw new BctlError("DEBUGGER_CANCELED", "the user pressed Cancel on Chrome's debugging bar in this browser");
     }
@@ -147,6 +150,11 @@ export class Attachments extends EventEmitter {
       await this.#link.request("debugger.detach", { tabId }).catch(() => {});
       return this.#link.request("debugger.attach", { tabId });
     }
+  }
+
+  /** Re-enables focus emulation on an attached tab (specs/relay.md: hidden-tab visibility guard). @param {number} tabId */
+  async reemulateFocus(tabId) {
+    await this.#raw(tabId, undefined, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
   }
 
   /** @param {number} tabId @param {string | undefined} sessionId @param {string} method @param {object} [params] */
@@ -290,7 +298,7 @@ export class Attachments extends EventEmitter {
     }
     const entry = this.#tabs.get(tabId);
     if (!entry) return;
-    if (reason === "target_closed") this.#dropTab(tabId);
+    if (reason === "target_closed" || reason === "paused") this.#dropTab(tabId);
     else entry.attached = false;
   }
 

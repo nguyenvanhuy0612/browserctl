@@ -20,13 +20,27 @@ export async function main() {
   fs.mkdirSync(home, { recursive: true });
   const daemon = new Daemon({ home, version, tools, sessionIdleMs: Number(process.env.BROWSERCTL_SESSION_IDLE ?? 300) * 1000 });
   daemon.cdp = new CdpLane(daemon, { idleMs: Number(process.env.BROWSERCTL_DETACH_IDLE ?? 30) * 1000 });
-  const server = await startServer(daemon, { port });
-  fs.writeFileSync(path.join(home, `daemon-${port}.json`), JSON.stringify({ pid: process.pid, port, version, startedAt: Date.now() }));
+  const pidFile = path.join(home, `daemon-${port}.json`);
+  /** @type {import("node:http").Server | null} */
+  let server = null;
+  let stopping = false;
   const stop = () => {
-    server.close();
+    if (stopping) return;
+    stopping = true;
+    try {
+      const current = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+      if (current?.pid === process.pid) fs.rmSync(pidFile, { force: true });
+    } catch {
+      // already removed
+    }
+    server?.closeAllConnections?.();
+    server?.close();
+    daemon.cdp?.close();
     daemon.close();
     process.exit(0);
   };
+  server = await startServer(daemon, { port, onShutdown: stop });
+  fs.writeFileSync(pidFile, JSON.stringify({ pid: process.pid, port, version, startedAt: Date.now() }));
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   return { daemon, server };

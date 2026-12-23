@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { base, callTool, health, home, listTools, port, spawnDaemon } from "../client.js";
+import { base, callTool, health, home, listTools, port, shutdownDaemon, spawnDaemon } from "../client.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -83,6 +83,12 @@ async function daemonCommand(/** @type {string | undefined} */ action) {
     return h ? 0 : 1;
   }
   if (action === "stop") {
+    const h = await health();
+    if (h && (await shutdownDaemon())) {
+      for (let i = 0; i < 50 && (await health()); i++) await new Promise((r) => setTimeout(r, 100));
+      console.log(JSON.stringify({ stopped: true, pid: h.pid ?? null, graceful: true }));
+      return 0;
+    }
     try {
       const { pid } = JSON.parse(fs.readFileSync(path.join(home, `daemon-${port}.json`), "utf8"));
       process.kill(pid, "SIGTERM");

@@ -24,6 +24,10 @@ let queueLoaded = false;
 let handlers = {};
 /** @type {() => Promise<object>} */
 let helloFactory = async () => ({});
+/** @type {(method: string) => Promise<void>} */
+let requestGuard = async () => {};
+/** @type {boolean} */
+let pausedTitle = false;
 /** Handlers of the daemon's one-way events other than `welcome`. @type {Record<string, (data: any) => void>} */
 const daemonEvents = {};
 /** @type {Set<(phase: "connecting" | "connected" | "down") => void>} */
@@ -41,6 +45,23 @@ export function onPhaseChange(listener) {
 /** @type {{phase: "connecting" | "connected" | "down", port: number, alias: string | null, daemonVersion: string | null, since: number}} */
 const state = { phase: "connecting", port: DEFAULT_PORT, alias: null, daemonVersion: null, since: Date.now() };
 
+function refreshTitle() {
+  const title = pausedTitle
+    ? "browserctl: paused (click Resume in popup)"
+    : state.phase === "connected"
+      ? `browserctl: connected as ${state.alias ?? "…"}`
+      : state.phase === "down"
+        ? `browserctl: daemon not running on 127.0.0.1:${state.port}`
+        : "browserctl: connecting…";
+  chrome.action.setTitle({ title }).catch(() => {});
+}
+
+/** Updates the toolbar tooltip to reflect Stop/Resume state. @param {boolean} paused */
+export function setPausedTitle(paused) {
+  pausedTitle = paused;
+  refreshTitle();
+}
+
 /** @param {"connecting" | "connected" | "down"} phase */
 function setPhase(phase) {
   const changed = state.phase !== phase;
@@ -55,9 +76,7 @@ function setPhase(phase) {
     }
     chrome.storage.session.remove(QUEUE_KEY).catch((error) => note("connection.clearQueue", error));
   }
-  const title =
-    phase === "connected" ? `browserctl: connected as ${state.alias ?? "…"}` : phase === "down" ? `browserctl: daemon not running on 127.0.0.1:${state.port}` : "browserctl: connecting…";
-  chrome.action.setTitle({ title }).catch(() => {});
+  refreshTitle();
   if (changed) for (const fn of phaseListeners) fn(phase);
 }
 
@@ -84,10 +103,11 @@ export function reconnect() {
   return connect();
 }
 
-/** @param {Record<string, Handler>} table @param {() => Promise<object>} hello */
-export function configure(table, hello) {
+/** @param {Record<string, Handler>} table @param {() => Promise<object>} hello @param {(method: string) => Promise<void>} [guard] */
+export function configure(table, hello, guard = async () => {}) {
   handlers = table;
   helloFactory = hello;
+  requestGuard = guard;
 }
 
 async function daemonPort() {
@@ -156,6 +176,7 @@ async function onRequest(message) {
   let reply;
   try {
     if (!handler) throw Object.assign(new Error(`unknown method ${method}`), { code: "UNKNOWN_METHOD" });
+    await requestGuard(method);
     reply = { id, result: (await handler(params ?? {})) ?? {} };
   } catch (error) {
     const err = /** @type {any} */ (error);

@@ -433,3 +433,34 @@ export const handle_dialog = {
     return { policy };
   },
 };
+
+/** @type {import("../registry.js").Tool} */
+export const drag = {
+  name: "drag",
+  description: "Drag source element onto target element with real mouse input (CDP lane). Supports pointer and HTML5 drag-and-drop.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      source: { type: "string", minLength: 1, description: "Ref or locator of the element to drag." },
+      target,
+      timeout,
+      wait: waitCondition,
+      tab,
+    },
+    required: ["source", "target"],
+  },
+  async handler(p, { daemon, session }) {
+    checkWait(p.wait);
+    const ref = await daemon.tab(session, p.tab);
+    const { result, outcome, netBaseline } = await daemon.act(ref, () => cdp(daemon).drag(ref, p));
+    const w = await afterWait(daemon, ref, p.wait, { netBaseline });
+    return {
+      lane: "cdp",
+      source: { by: by(p.source), ...result.source },
+      target: { by: by(p.target), ...result.target },
+      outcome,
+      waited: w.waited,
+      hint: w.hint,
+    };
+  },
+};

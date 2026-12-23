@@ -85,6 +85,13 @@ Depends on: `architecture.md`
   (same measurement: in three runs it was the previously active tab every time).
 - A closed tab is dropped from its session; the next call on it, by id or as the session's current
   tab, fails with `TAB_CLOSED` (not `NO_TAB`), and `navigate` without `tab` opens a new tab.
+- **Tab ID reuse guard on reconnect:** each owned/adopted tab records its last non-empty,
+  non-`about:blank` URL (`lastUrl`, updated on `tabs.updated`, `nav.committed`, `nav.completed`,
+  `nav.historyStateUpdated`, and initial tab metadata). When a browser reconnects and `tabs.list`
+  reports a still-present `tabId` whose non-empty, non-`about:blank` URL differs from `lastUrl`,
+  ownership is retired via `tabClosed` (as if Chrome restarted and reused the tab ID for another
+  page), so the next call fails cleanly with `TAB_CLOSED` instead of acting on the wrong tab. An
+  empty or `about:blank` URL leaves ownership intact until a real URL is observed.
 
 ## Debugger lifecycle (CDP lane)
 
@@ -116,6 +123,7 @@ Depends on: `architecture.md`
 | SES-U11 | unit | session B calls `click` on A's tab, then `adopt` without `force` | both `TAB_NOT_OWNED` with A as `holder` and a hint naming `adopt` with `force: true` |
 | SES-U12 | unit | two `click` calls sent together on one tab; `adopt` with `force` during an action | the second click starts after the first settled; the adopt answers after the action ended |
 | SES-U13 | unit | the session's current tab closes in the browser | the next call without `tab` → `TAB_CLOSED`; `navigate` with a URL opens a new tab and makes it current |
+| SES-U14 | unit | owned tab records `lastUrl`, browser disconnects and reconnects with same `tabId` showing a different URL vs same URL or empty URL | different URL retires ownership (`TAB_CLOSED` on next call); same URL or empty URL keeps ownership |
 | SES-E01 | live | `tabs new` | tab inactive, not grouped, user's active tab unchanged |
 | SES-E02 | live | daemon killed with an attached tab, restarted | on reconnect the stale attachment is detached |
 | SES-E03 | live | CDP call, then 30 s idle | detached; bar gone within 6 s more |
@@ -127,4 +135,3 @@ Depends on: `architecture.md`
 | Case | Why |
 | --- | --- |
 | Incognito windows | the extension is not allowed there unless the user enables it; then they behave like any window |
-| Tab ids reused after a browser restart | on every reconnect the daemon drops ownership of tabs the browser no longer has (tab ids are large random numbers, so a restarted browser does not reuse them); `browserStartedAt` is informational, because session storage is also cleared by an extension reload |

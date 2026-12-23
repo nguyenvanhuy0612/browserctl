@@ -1,0 +1,44 @@
+<!doctype html>
+<title>Drag Fixture</title>
+<style>
+  body { font: 14px sans-serif; }
+  .col { display: inline-block; width: 180px; min-height: 110px; border: 1px solid #666; padding: 10px; margin: 8px; vertical-align: top; }
+  .card { padding: 8px; background: #dbeafe; border: 1px solid #1d4ed8; cursor: grab; user-select: none; }
+</style>
+<section>
+  <div id="p-todo" class="col"><h3>Todo</h3><div id="p-card" class="card">Pointer card</div></div>
+  <div id="p-done" class="col"><h3>Done</h3></div>
+</section>
+<section>
+  <div id="h-todo" class="col"><h3>HTML5 Todo</h3><div id="h-card" class="card" draggable="true">HTML5 card</div></div>
+  <div id="h-done" class="col"><h3>HTML5 Done</h3></div>
+</section>
+<script>
+  window.__log = [];
+  // Pointer-driven drag
+  const pCard = document.getElementById("p-card");
+  const pDone = document.getElementById("p-done");
+  let dragging = false;
+  pCard.addEventListener("mousedown", () => { dragging = true; });
+  window.addEventListener("mouseup", (e) => {
+    if (!dragging) return;
+    dragging = false;
+    const r = pDone.getBoundingClientRect();
+    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+      pDone.appendChild(pCard);
+      window.__log.push("pointer-moved");
+    }
+  });
+  // HTML5 drag-and-drop
+  const hCard = document.getElementById("h-card");
+  const hDone = document.getElementById("h-done");
+  hCard.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "h-card"); });
+  hDone.addEventListener("dragover", (e) => { e.preventDefault(); });
+  hDone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer.getData("text/plain") === "h-card") {
+      hDone.appendChild(hCard);
+      window.__log.push("html5-moved");
+    }
+  });
+</script>

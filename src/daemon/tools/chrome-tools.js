@@ -1,8 +1,11 @@
 // @ts-check
 // Native Chrome tools: storage (cookies), downloads (specs/tools/*.md).
+import path from "node:path";
+import { Daemon } from "../app.js";
 import { Browsers } from "../browsers.js";
 import { BctlError } from "../errors.js";
-import { tab, urlMatcher } from "./common.js";
+import { tab, target, urlMatcher } from "./common.js";
+import { dispositionFileName, DOWNLOAD_MAX_BYTES, safeFileName, saveUniqueFile, withExtension } from "./save-utils.js";
 
 // ---------- storage (cookies) ----------
 
@@ -163,6 +166,25 @@ async function waitForDownload(p, { daemon, browser, link, matchesItem }) {
   });
 }
 
+/**
+ * Infers a safe default filename for `downloads({action: "fetch"})` from `Content-Disposition`,
+ * an element's `download` attribute, or the URL path segment, adding a MIME extension when missing.
+ * @param {{disposition?: string | null, downloadAttr?: string, url?: string, type?: string}} fetched
+ */
+function pickFetchedName(fetched) {
+  let raw = dispositionFileName(fetched.disposition) || fetched.downloadAttr || "";
+  if (!raw && fetched.url) {
+    try {
+      const seg = new URL(fetched.url).pathname.split("/").filter(Boolean).pop() ?? "";
+      raw = decodeURIComponent(seg);
+    } catch {
+      raw = "";
+    }
+  }
+  const safe = safeFileName(raw, "download");
+  return withExtension(safe, fetched.type);
+}
+
 /** @type {Record<string, (p: any, ctx: any) => Promise<any>>} */
 const DOWNLOAD_ACTIONS = {
   async list(p, { link, matchesItem }) {
@@ -184,24 +206,50 @@ const DOWNLOAD_ACTIONS = {
     await link.request("downloads.cancel", { id: targetId });
     return { lane: "dom", canceled: true, id: targetId };
   },
+  async fetch(p, { daemon, session }) {
+    if ((p.url === undefined) === (p.target === undefined)) {
+      throw new BctlError("INVALID_PARAMS", "downloads fetch requires exactly one of url or target");
+    }
+    const ref = await daemon.tab(session, p.tab);
+    const frameId = p.target ? Daemon.frameOf(p.target) : 0;
+    const fetched = await daemon.dom(
+      ref,
+      "fetchResource",
+      { ...(p.url !== undefined && { url: p.url }), ...(p.target !== undefined && { target: p.target }), maxBytes: DOWNLOAD_MAX_BYTES },
+      { frameId, timeoutMs: Math.max(30_000, (p.timeout ?? 30) * 1000) },
+    );
+    const data = Buffer.from(fetched.base64 ?? "", "base64");
+    if (data.length > DOWNLOAD_MAX_BYTES) {
+      throw new BctlError("INVALID_PARAMS", `resource exceeds maximum size of ${DOWNLOAD_MAX_BYTES} bytes`);
+    }
+    const outDir = path.join(daemon.home, "out");
+    const saved = saveUniqueFile(outDir, pickFetchedName(fetched), data, p.path);
+    const mimeType = String(fetched.type ?? "").split(";")[0].trim();
+    return { lane: "dom", path: saved, bytes: data.length, mimeType, url: fetched.url };
+  },
 };
 
 /** @type {import("../registry.js").Tool} */
 export const downloads = {
   name: "downloads",
-  description: "List, wait for, or cancel Chrome downloads without the debugger.",
+  description: "List, wait for, cancel Chrome downloads, or fetch a URL/target in the page context without the debugger.",
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["list", "wait", "cancel"], default: "list" },
+      action: { type: "string", enum: ["list", "wait", "cancel", "fetch"], default: "list" },
       id: { type: "integer", minimum: 0 },
       filter: { type: "string", minLength: 1 },
       limit: { type: "integer", minimum: 0, default: 50, description: "Max items for list (0 = unlimited)." },
       timeout: { type: "number", minimum: 1, maximum: 300, default: 30 },
+      url: { type: "string", minLength: 1, description: "For fetch: absolute or relative URL to fetch in page." },
+      target,
+      path: { type: "string", minLength: 1, description: "For fetch: destination file path." },
+      tab,
       browser: { type: "string", minLength: 1 },
     },
   },
   async handler(p, { daemon, session }) {
+    if (p.action === "fetch") return DOWNLOAD_ACTIONS.fetch(p, { daemon, session });
     const match = p.filter ? urlMatcher(p.filter, "filter") : () => true;
     const browser = p.browser ? daemon.browsers.pick(p.browser) : session.current ? daemon.browserOf(session.current) : daemon.browsers.pick();
     const link = Browsers.usable(browser);

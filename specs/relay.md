@@ -30,6 +30,7 @@ while attached.
 | An event of a domain goes only to the client sessions that sent a command of that domain (and did not disable it), on the tab's session and on each child frame's session alike; `Target.*` and `Inspector.*` go to the tab's primary session, and a child session's to every client that knows it. A `*.disable` is forwarded only when no session of any relay still uses the domain on that CDP session | the attachment is shared: measured 2026-11-15, the daemon's Playwright received the `Fetch.requestPaused` events of a `run` worker's `page.route` and continued the requests before the worker's handler answered |
 | `Input.*` commands are serialized per tab with a 5 s timeout | a hidden tab can leave input unanswered (BrowserMCP measurement) |
 | Focus emulation (`Emulation.setFocusEmulationEnabled`) on attach when the tab is in the background, journaled | background tabs render, take input, lazy load (spike: 0 → 60 rAF/s) |
+| Before CDP pointer/keyboard input (`click`, `hover`, `type`, `press`, `wheel`, `drag`) and CDP `screenshot`, verify `document.visibilityState === "visible"`; if hidden, re-send `Emulation.setFocusEmulationEnabled({ enabled: true })` and poll up to 500 ms (10 × 50 ms); if still hidden, fail with `TAB_HIDDEN` | another debugger or OS state can turn off focus emulation; input sent to a hidden tab hangs and screenshots come back blank (BrowserMCP hidden-tabs spike) |
 | An attach refused with "another debugger is already attached" by our own stale attachment is detached and retried; by another client it is `DEBUGGER_BUSY` | daemon restarts |
 | `canceled_by_user` drops every target of that browser and is reported (`sessions.md`) | Cancel on the bar |
 | The daemon never calls Playwright's `browser.close()` on this connection | it hung in the spike |
@@ -55,6 +56,7 @@ last detach; a stopped service worker keeps its attachments; Cancel arrives as
 | RLY-U07 | unit | two relays use `Network`; one disables it, then the other; `Runtime.disable` then `Runtime.enable` | the first disable is not sent, the second is; after the re-enable each context arrives once |
 | RLY-U08 | unit | `Fetch` used by one relay on the tab's session and on a child frame's session | `Fetch.requestPaused` reaches that relay's client only, on both sessions |
 | RLY-U09 | unit | detach then command after `Network.emulateNetworkConditions` | re-attach replays `Network.emulateNetworkConditions` |
+| RLY-U10 | unit | CDP `ensureVisible`: tab initially hidden becomes visible after focus re-emulation; tab staying hidden past 500 ms | first call re-sends `Emulation.setFocusEmulationEnabled` and succeeds; permanently hidden tab fails with `TAB_HIDDEN` and a hint |
 | RLY-E01 | live | background tab trusted click, fill, screenshot | `isTrusted: true`, user's tab unchanged |
 | RLY-E02 | live | idle detach, `wake`, `evaluate` | works |
 | RLY-E03 | live | service worker stopped while a tab is attached | the extension reconnects; the daemon drops the old connection's attachments and the next `trusted` call attaches again and works |

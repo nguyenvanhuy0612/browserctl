@@ -6,7 +6,7 @@ import { CallLog } from "./calllog.js";
 import { BctlError, toBctlError } from "./errors.js";
 import { toSelector } from "./targets.js";
 import { Registry } from "./registry.js";
-import { DEFAULT_DIALOG_POLICY, Sessions, tabKey } from "./sessions.js";
+import { DEFAULT_DIALOG_POLICY, isTrackableUrl, Sessions, tabKey } from "./sessions.js";
 
 /** @typedef {import("./sessions.js").TabRef} TabRef */
 /** @typedef {import("./sessions.js").Session} Session */
@@ -83,15 +83,29 @@ export class Daemon {
     if (!link) return;
     link.notify("welcome", { alias: browser.alias, version: this.version });
     this.#sendWatch();
-    // Ownership of tabs this browser no longer has is dropped (specs/sessions.md).
+    // Ownership of tabs this browser no longer has, or whose Chrome tab ID now shows a different
+    // URL after a browser restart, is retired (specs/sessions.md).
     try {
       const { tabs } = await link.request("tabs.list");
-      const alive = new Set(tabs.map((/** @type {any} */ t) => t.tabId));
-      this.knownTabs.set(browser.instanceId, alive);
-      for (const key of [...this.sessions.owners.keys()]) {
+      /** @type {Map<number, any>} */
+      const tabById = new Map(tabs.map((/** @type {any} */ t) => [t.tabId, t]));
+      this.knownTabs.set(browser.instanceId, new Set(tabById.keys()));
+      for (const [key, owner] of [...this.sessions.owners.entries()]) {
         if (!key.startsWith(`${browser.instanceId}:`)) continue;
         const tabId = Number(key.slice(key.lastIndexOf(":") + 1));
-        if (!alive.has(tabId)) this.sessions.tabClosed(browser.instanceId, tabId);
+        const live = tabById.get(tabId);
+        if (!live) {
+          this.sessions.tabClosed(browser.instanceId, tabId);
+          this.forgetTabState({ instanceId: browser.instanceId, tabId });
+          continue;
+        }
+        const liveUrl = typeof live.url === "string" ? live.url : "";
+        if (isTrackableUrl(owner.lastUrl) && isTrackableUrl(liveUrl) && owner.lastUrl !== liveUrl) {
+          this.sessions.tabClosed(browser.instanceId, tabId);
+          this.forgetTabState({ instanceId: browser.instanceId, tabId });
+        } else if (!isTrackableUrl(owner.lastUrl) && isTrackableUrl(liveUrl)) {
+          this.sessions.recordUrl(browser.instanceId, tabId, liveUrl);
+        }
       }
     } catch {
       // the next call reconciles
@@ -129,7 +143,7 @@ export class Daemon {
       const opener = this.sessions.ownerOf(browser.instanceId, data.sourceTabId);
       const session = opener && this.sessions.sessions.get(opener.sessionId);
       if (session) {
-        this.sessions.own(session, browser.instanceId, tabId, "owned");
+        this.sessions.own(session, browser.instanceId, tabId, "owned", data.url);
         this.#notify(tabKey(browser.instanceId, data.sourceTabId), { name: "newTab", data: { tab: tabId, url: data.url }, at: Date.now() });
         this.#keepUserView(browser, tabId).catch(() => {});
       }
@@ -140,6 +154,12 @@ export class Daemon {
     }
     const owner = this.sessions.ownerOf(browser.instanceId, tabId);
     if (!owner) return;
+    if (
+      (name === "tabs.updated" && typeof data.url === "string") ||
+      ((name === "nav.committed" || name === "nav.completed" || name === "nav.historyStateUpdated") && data.frameId === 0 && typeof data.url === "string")
+    ) {
+      this.sessions.recordUrl(browser.instanceId, tabId, data.url);
+    }
     if (name === "net.request") this.#recordRequest(key, data);
     if (name === "nav.domContentLoaded") this.armDialogs(ref, owner.dialogPolicy, data.frameId).catch(() => {});
     this.#notify(key, { name, data, at: Date.now() });
@@ -496,7 +516,7 @@ export class Daemon {
       const tool = this.registry.get(name);
       const valid = this.registry.validate(name, params ?? {});
       // Right after the daemon starts, extensions are still reconnecting (they retry every 2 s).
-      if (this.browsers.connected().length === 0 && Date.now() - this.startedAt < 40_000 && name !== "status") {
+      if (this.browsers.connected().length === 0 && Date.now() - this.startedAt < 40_000 && name !== "status" && name !== "help") {
         await new Promise((resolve) => {
           const timer = setTimeout(resolve, 5000);
           this.browsers.once("connected", () => {
@@ -551,6 +571,11 @@ export class Daemon {
         // keep the previous list
       }
     }
+  }
+
+  /** Whether any tool call is currently in flight (used for graceful shutdown). */
+  busy() {
+    return this.sessions.busy();
   }
 
   close() {

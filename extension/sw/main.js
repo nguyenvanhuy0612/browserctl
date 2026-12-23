@@ -1,7 +1,7 @@
 // @ts-check
 // Service worker entry. Listeners are registered synchronously at top level so browser events can
 // wake a stopped worker.
-import { configure, connect, connectionState, emit, reconnect } from "./connection.js";
+import { configure, connect, connectionState, emit, reconnect, setPausedTitle } from "./connection.js";
 import * as debuggerRelay from "./debugger.js";
 import { forwardDiagnostics, guarded, readDiagnostics } from "./diag.js";
 import * as dom from "./dom.js";
@@ -35,9 +35,30 @@ function browserInfo() {
   return { name, version: /Chrom(?:e|ium)\/([\d.]+)/.exec(ua)?.[1] ?? "", userAgent: ua };
 }
 
+const PAUSED_KEY = "bctl.paused";
+/** Read-only / cleanup methods allowed while paused so status and cleanup still work (specs/extension-ui.md). */
+const PAUSE_EXEMPT = new Set(["ext.info", "tabs.list", "tabs.get", "debugger.list", "debugger.detach", "diag.read"]);
+
+async function isPaused() {
+  try {
+    return Boolean((await chrome.storage.local.get(PAUSED_KEY))[PAUSED_KEY]);
+  } catch {
+    return false;
+  }
+}
+
+/** @param {boolean} paused */
+async function setPaused(paused) {
+  await chrome.storage.local.set({ [PAUSED_KEY]: paused });
+  setPausedTitle(paused);
+  if (paused) await debuggerRelay.detachAll("paused");
+  emit("browser.paused", { paused });
+}
+
 async function hello() {
-  const { instanceId, browserStartedAt } = await identity();
+  const [{ instanceId, browserStartedAt }, paused] = await Promise.all([identity(), isPaused()]);
   const profile = await chrome.identity?.getProfileUserInfo?.().catch(() => null);
+  setPausedTitle(paused);
   return {
     extensionVersion: chrome.runtime.getManifest().version,
     instanceId,
@@ -45,6 +66,7 @@ async function hello() {
     browser: browserInfo(),
     profileLabel: profile?.email || "",
     userScripts: dom.userScriptsAvailable(),
+    paused,
   };
 }
 
@@ -74,7 +96,14 @@ configure(
     "diag.read": async () => ({ entries: readDiagnostics() }),
   },
   hello,
+  async (method) => {
+    if (!PAUSE_EXEMPT.has(method) && (await isPaused())) {
+      throw Object.assign(new Error("The user paused browserctl in the extension popup."), { code: "PAUSED" });
+    }
+  },
 );
+
+debuggerRelay.setPausedChecker(isPaused);
 
 forwardDiagnostics((entry) => emit("diag", entry));
 
@@ -87,10 +116,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await chrome.storage.local.set({ daemonPort: Number(message.port) });
       await reconnect();
     }
-    const { tabIds } = await debuggerRelay.list();
+    if (message.type === "bctl.setPaused") {
+      await setPaused(Boolean(message.paused));
+    }
+    const [{ tabIds }, paused] = await Promise.all([debuggerRelay.list(), isPaused()]);
     return {
       ...connectionState(),
       userScripts: dom.userScriptsAvailable(),
+      paused,
       attachedTabs: tabIds.length,
       extensionVersion: chrome.runtime.getManifest().version,
     };

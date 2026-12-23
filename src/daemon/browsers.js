@@ -15,6 +15,7 @@ import { ExtensionLink } from "./link.js";
  *   hello: any,
  *   outdated: boolean,
  *   debuggerCanceled: boolean,
+ *   paused: boolean,
  * }} Browser
  */
 
@@ -87,8 +88,12 @@ export class Browsers extends EventEmitter {
       hello,
       outdated: hello.protocol !== PROTOCOL,
       debuggerCanceled: previous?.debuggerCanceled ?? false,
+      paused: Boolean(hello.paused),
     };
     this.#byId.set(instanceId, browser);
+    link.on("browser.paused", (data) => {
+      browser.paused = Boolean(data?.paused);
+    });
     link.on("close", () => {
       if (browser.link === link) {
         browser.link = null;
@@ -96,7 +101,7 @@ export class Browsers extends EventEmitter {
       }
     });
     const forward = (/** @type {string} */ name) => (/** @type {any} */ data) => this.emit("event", browser, name, data);
-    for (const name of ["tabs.created", "tabs.removed", "tabs.updated", "nav.beforeNavigate", "nav.committed", "nav.domContentLoaded", "nav.historyStateUpdated", "nav.completed", "nav.createdTarget", "nav.error", "net.request", "debugger.event", "debugger.detached", "diag"]) {
+    for (const name of ["tabs.created", "tabs.removed", "tabs.updated", "nav.beforeNavigate", "nav.committed", "nav.domContentLoaded", "nav.historyStateUpdated", "nav.completed", "nav.createdTarget", "nav.error", "net.request", "debugger.event", "debugger.detached", "browser.paused", "diag"]) {
       link.on(name, forward(name));
     }
     this.emit("connected", browser);

@@ -1398,9 +1398,86 @@
     return { length: history.length };
   }
 
+  /**
+   * Fetches a URL (or a link/image/media element's href/src) inside this frame's context (inheriting
+   * cookies and CORS) up to `maxBytes`, returning base64 bytes and filename hints (specs/tools/downloads.md).
+   * @param {{url?: string, target?: string, maxBytes?: number}} params
+   */
+  async function fetchResource({ url, target, maxBytes = 25 * 1024 * 1024 }) {
+    let rawUrl = url;
+    let downloadAttr = "";
+    if (target) {
+      const el = resolve(target);
+      downloadAttr = el.getAttribute("download") ?? "";
+      rawUrl =
+        el.getAttribute("href") ??
+        /** @type {any} */ (el).href ??
+        /** @type {any} */ (el).currentSrc ??
+        el.getAttribute("src") ??
+        /** @type {any} */ (el).src ??
+        "";
+      if (!rawUrl) {
+        throw Object.assign(new Error(`${target} has no href or src attribute to fetch`), { code: "INVALID_PARAMS" });
+      }
+    }
+    const absolute = new URL(String(rawUrl ?? ""), document.baseURI).href;
+    let response;
+    try {
+      response = await fetch(absolute);
+    } catch (error) {
+      throw Object.assign(new Error(`fetch failed for ${absolute}: ${/** @type {Error} */ (error)?.message ?? error}`), { code: "NAVIGATION_FAILED" });
+    }
+    if (!response.ok) {
+      throw Object.assign(new Error(`HTTP ${response.status} ${response.statusText} fetching ${response.url || absolute}`), { code: "NAVIGATION_FAILED" });
+    }
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      void response.body?.cancel();
+      throw Object.assign(new Error(`resource exceeds maximum size of ${maxBytes} bytes (${declared} bytes)`), { code: "INVALID_PARAMS" });
+    }
+    /** @type {Uint8Array[]} */
+    const chunks = [];
+    let size = 0;
+    const reader = response.body?.getReader();
+    if (reader) {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > maxBytes) {
+          void reader.cancel();
+          throw Object.assign(new Error(`resource exceeds maximum size of ${maxBytes} bytes`), { code: "INVALID_PARAMS" });
+        }
+        chunks.push(value);
+      }
+    } else {
+      const buf = new Uint8Array(await response.arrayBuffer());
+      size = buf.length;
+      if (size > maxBytes) throw Object.assign(new Error(`resource exceeds maximum size of ${maxBytes} bytes`), { code: "INVALID_PARAMS" });
+      chunks.push(buf);
+    }
+    const merged = new Uint8Array(size);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+    let bin = "";
+    for (let i = 0; i < merged.length; i += 0x8000) bin += String.fromCharCode(...merged.subarray(i, i + 0x8000));
+    return {
+      base64: btoa(bin),
+      size,
+      type: response.headers.get("content-type") ?? "",
+      disposition: response.headers.get("content-disposition"),
+      url: response.url || absolute,
+      downloadAttr,
+    };
+  }
+
   /** @type {Record<string, (params: any) => object | Promise<object>>} */
   const ops = {
     historyGo,
+    fetchResource,
     info,
     snapshot,
     read,

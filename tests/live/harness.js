@@ -310,6 +310,17 @@ export async function startHarness({ userScripts = true } = {}) {
       await side.send("Target.closeTarget", { targetId: popup });
       return /** @type {string} */ (text);
     },
+    /** Opens the popup, clicks `selector`, waits briefly, returns the resulting popup text. @param {string} selector */
+    async clickPopup(selector) {
+      const { targetId: popup } = await side.send("Target.createTarget", { url: `chrome-extension://${extensionId}/ui/popup.html`, background: true });
+      await sleep(1000);
+      const { sessionId: s } = await side.send("Target.attachToTarget", { targetId: popup, flatten: true });
+      await side.send("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(selector)}).click()`, returnByValue: true }, s);
+      await sleep(800);
+      const text = (await side.send("Runtime.evaluate", { expression: "document.body.innerText", returnByValue: true }, s)).result.value;
+      await side.send("Target.closeTarget", { targetId: popup });
+      return /** @type {string} */ (text);
+    },
     /** Entries on the extension's chrome://extensions Errors page. */
     async extensionErrors() {
       return onExtensionsPage(

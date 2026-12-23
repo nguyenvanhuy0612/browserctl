@@ -6,13 +6,14 @@ import { PROTOCOL } from "../../extension/sw/protocol.js";
 
 // Generous loopback ceiling (supports multi-chunk >16 MB evaluations and large bodies while preventing OOM / V8 string-limit crashes).
 const MAX_PAYLOAD = 256 * 1024 * 1024;
+const SHUTDOWN_BUSY_WAIT_MS = 60_000;
 
 /**
  * @param {import("./app.js").Daemon} daemon
- * @param {{port: number, host?: string}} options
+ * @param {{port: number, host?: string, onShutdown?: () => void}} options
  * @returns {Promise<http.Server>}
  */
-export function startServer(daemon, { port, host = "127.0.0.1" }) {
+export function startServer(daemon, { port, host = "127.0.0.1", onShutdown }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
 
   const server = http.createServer(async (req, res) => {
@@ -31,7 +32,16 @@ export function startServer(daemon, { port, host = "127.0.0.1" }) {
       if (req.method === "GET" && url.pathname === "/health") {
         // the extension's probe is a CORS request when the user limits its site access
         const origin = header(req, "origin");
-        send(200, { ok: true, version: daemon.version, protocol: PROTOCOL }, origin?.startsWith(EXTENSION_ORIGIN) ? { "access-control-allow-origin": origin } : {});
+        send(200, { ok: true, version: daemon.version, protocol: PROTOCOL, pid: process.pid }, origin?.startsWith(EXTENSION_ORIGIN) ? { "access-control-allow-origin": origin } : {});
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/daemon/shutdown") {
+        const deadline = Date.now() + SHUTDOWN_BUSY_WAIT_MS;
+        while (daemon.busy() && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        send(200, { ok: true, stopping: true });
+        if (onShutdown) setTimeout(() => onShutdown(), 50).unref();
         return;
       }
       if (req.method === "GET" && url.pathname === "/tools") {

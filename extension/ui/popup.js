@@ -22,6 +22,7 @@ async function ask(message) {
 }
 
 let portEdited = false;
+let currentPaused = false;
 
 /** @param {any} s */
 function render(s) {
@@ -33,6 +34,10 @@ function render(s) {
   set("connection", connected ? "Connected" : s.phase === "down" ? "Daemon not running" : "Connecting…", connected ? "ok" : s.phase === "down" ? "bad" : "warn");
   el("connection-note").textContent =
     s.phase === "down" ? `Nothing answers on 127.0.0.1:${s.port}. Start an agent that uses browserctl, or run: browserctl daemon start` : "";
+  currentPaused = Boolean(s.paused);
+  set("control", currentPaused ? "Paused" : "Active", currentPaused ? "bad" : "ok");
+  el("control-note").textContent = currentPaused ? "Agents are blocked until you click Resume." : "";
+  el("pause").textContent = currentPaused ? "Resume" : "Stop";
   set("alias", s.alias ?? "—");
   set("daemon", connected ? `${s.daemonVersion ?? "?"} · 127.0.0.1:${s.port}` : `127.0.0.1:${s.port}`);
   set("userscripts", s.userScripts ? "On" : "Off", s.userScripts ? "ok" : "warn");
@@ -48,6 +53,7 @@ async function refresh() {
   render(await ask({ type: "bctl.status" }));
 }
 
+el("pause").addEventListener("click", async () => render(await ask({ type: "bctl.setPaused", paused: !currentPaused })));
 el("reconnect").addEventListener("click", async () => render(await ask({ type: "bctl.reconnect" })));
 el("port").addEventListener("input", () => (portEdited = true));
 el("save").addEventListener("click", async () => {

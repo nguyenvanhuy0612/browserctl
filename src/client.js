@@ -9,16 +9,85 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DAEMON_MAIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon/main.js");
+const PKG_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "../package.json");
+export const version = JSON.parse(fs.readFileSync(PKG_PATH, "utf8")).version;
 
 export const port = Number(process.env.BROWSERCTL_PORT ?? 8765);
 export const base = `http://127.0.0.1:${port}`;
 export const home = process.env.BROWSERCTL_HOME ?? path.join(os.homedir(), ".browserctl");
 
+const STARTING_GRACE_MS = 15_000;
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function health() {
+/**
+ * Semver comparison (numeric major.minor.patch, prerelease < release). Non-semver strings (e.g.
+ * `"test"`) return 0 so tests and dev builds never trigger spurious restarts.
+ * @param {string | undefined} a @param {string | undefined} b @returns {-1 | 0 | 1}
+ */
+export function compareVersions(a, b) {
+  const re = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
+  const ma = re.exec(String(a ?? ""));
+  const mb = re.exec(String(b ?? ""));
+  if (!ma || !mb) return 0;
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(ma[i]) - Number(mb[i]);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  if (ma[4] === mb[4]) return 0;
+  if (!ma[4]) return 1;
+  if (!mb[4]) return -1;
+  return ma[4] > mb[4] ? 1 : -1;
+}
+
+/** @param {string} [h] @param {number} [p] */
+export function daemonStartingPath(h = home, p = port) {
+  return path.join(h, `daemon-${p}.starting.json`);
+}
+
+/** @param {string} [file] @returns {{version: string, pid: number, at: number} | null} */
+function readStarting(file = daemonStartingPath()) {
   try {
-    const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(1500) });
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    return typeof data?.version === "string" && typeof data?.at === "number" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {string} ver @param {string} [file] */
+function markStarting(ver, file = daemonStartingPath()) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify({ version: ver, pid: process.pid, at: Date.now() }), { mode: 0o600 });
+    fs.renameSync(temp, file);
+  } catch {
+    // best effort coordination
+  }
+}
+
+/** @param {string} [file] */
+function unmarkStarting(file = daemonStartingPath()) {
+  try {
+    if (readStarting(file)?.pid === process.pid) fs.rmSync(file, { force: true });
+  } catch {
+    // already gone
+  }
+}
+
+/** Asks the daemon at `targetBase` to shut down gracefully once no calls are in flight. @param {string} [targetBase] */
+export async function shutdownDaemon(targetBase = base) {
+  try {
+    const res = await fetch(`${targetBase}/daemon/shutdown`, { method: "POST", signal: AbortSignal.timeout(70_000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function health(targetBase = base) {
+  try {
+    const res = await fetch(`${targetBase}/health`, { signal: AbortSignal.timeout(1500) });
     return res.ok ? await res.json() : null;
   } catch {
     return null;
@@ -26,26 +95,69 @@ export async function health() {
 }
 
 /** Starts the daemon detached from this process. */
-export function spawnDaemon() {
-  fs.mkdirSync(home, { recursive: true });
-  const log = fs.openSync(path.join(home, "daemon.log"), "a");
+export function spawnDaemon(targetHome = home, targetPort = port) {
+  fs.mkdirSync(targetHome, { recursive: true });
+  const log = fs.openSync(path.join(targetHome, "daemon.log"), "a");
   const child = spawn(process.execPath, [DAEMON_MAIN], {
     detached: true,
     stdio: ["ignore", log, log],
-    env: { ...process.env, BROWSERCTL_PORT: String(port), BROWSERCTL_HOME: home },
+    env: { ...process.env, BROWSERCTL_PORT: String(targetPort), BROWSERCTL_HOME: targetHome },
   });
   child.unref();
 }
 
-export async function ensureDaemon() {
-  if (await health()) return;
-  if (process.env.BROWSERCTL_AUTO_START === "manual") throw new Error(`the browserctl daemon is not running on ${base}; start it with: browserctl daemon start`);
-  spawnDaemon();
-  for (let i = 0; i < 50; i++) {
-    await sleep(100);
-    if (await health()) return;
+/**
+ * Finds the running daemon, replaces an older daemon on upgrade, honors `daemon-<port>.starting.json`
+ * from concurrent newer clients, or spawns a new daemon (specs/interface.md).
+ * @param {{clientVersion?: string, targetBase?: string, targetHome?: string, targetPort?: number, autoStart?: string, spawn?: () => void}} [opts]
+ */
+export async function ensureDaemon(opts = {}) {
+  const clientVersion = opts.clientVersion ?? version;
+  const targetBase = opts.targetBase ?? base;
+  const targetHome = opts.targetHome ?? home;
+  const targetPort = opts.targetPort ?? port;
+  const autoStart = opts.autoStart ?? process.env.BROWSERCTL_AUTO_START;
+  const startingFile = daemonStartingPath(targetHome, targetPort);
+  const doSpawn = opts.spawn ?? (() => spawnDaemon(targetHome, targetPort));
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const h = await health(targetBase);
+    if (h) {
+      if (compareVersions(clientVersion, h.version) <= 0) return;
+      if (autoStart === "manual") return;
+      // Client is strictly newer than the running daemon: request graceful shutdown and replace it.
+      markStarting(clientVersion, startingFile);
+      await shutdownDaemon(targetBase);
+      const waitGone = Date.now() + 10_000;
+      while (Date.now() < waitGone) {
+        const check = await health(targetBase);
+        if (!check || (h.pid && check.pid !== h.pid) || compareVersions(clientVersion, check.version) <= 0) break;
+        await sleep(100);
+      }
+      continue;
+    }
+    // Wait if a strictly newer client is currently starting/replacing the daemon.
+    const starting = readStarting(startingFile);
+    if (starting && compareVersions(starting.version, clientVersion) > 0 && Date.now() < starting.at + STARTING_GRACE_MS) {
+      const until = starting.at + STARTING_GRACE_MS;
+      while (Date.now() < until) {
+        if (await health(targetBase)) return;
+        await sleep(100);
+      }
+    }
+    if (autoStart === "manual") throw new Error(`the browserctl daemon is not running on ${targetBase}; start it with: browserctl daemon start`);
+    markStarting(clientVersion, startingFile);
+    try {
+      doSpawn();
+      for (let i = 0; i < 50; i++) {
+        await sleep(100);
+        if (await health(targetBase)) return;
+      }
+    } finally {
+      unmarkStarting(startingFile);
+    }
   }
-  throw new Error(`the browserctl daemon did not start on ${base}; see ${path.join(home, "daemon.log")}`);
+  throw new Error(`the browserctl daemon did not start on ${targetBase}; see ${path.join(targetHome, "daemon.log")}`);
 }
 
 /** @returns {Promise<{name: string, description: string, inputSchema: any}[]>} */

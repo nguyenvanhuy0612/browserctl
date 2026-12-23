@@ -33,14 +33,17 @@ export const status = {
         const meta = await /** @type {any} */ (b.link).request("tabs.get", { tabId: t.tabId }).catch(() => null);
         myTabs.push({ tab: t.tabId, url: meta?.url ?? "", title: meta?.title ?? "", current: session.current?.tabId === t.tabId && session.current?.instanceId === b.instanceId });
       }
+      const paused = Boolean(b.paused || info.paused);
       if (!info.userScripts) setup.push(`${b.alias}: turn on "Allow User Scripts" for browserctl in chrome://extensions (Details) so evaluate works without the debugging bar.`);
       if (b.outdated) setup.push(`${b.alias}: reload the browserctl extension in chrome://extensions; it is older than the daemon.`);
+      if (paused) setup.push(`${b.alias}: paused by the user in the browserctl popup; ask them to click Resume.`);
       browsers.push({
         alias: b.alias,
         name: b.hello.browser?.name ?? "",
         version: b.hello.browser?.version ?? "",
         extension: { version: b.hello.extensionVersion, protocol: b.hello.protocol, outdated: b.outdated },
         userScripts: Boolean(info.userScripts),
+        paused,
         debuggerCanceled: b.debuggerCanceled,
         attached: cdp ? cdp.attachmentsOf(b.instanceId) : [],
         myTabs,
@@ -181,7 +184,9 @@ export const tabs = {
 
     if (p.action === "new") {
       const { ref } = await openTab(daemon, session, p.url, p.browser, p.select);
-      return { tab: await describeTab(daemon, ref), current: current() };
+      const described = await describeTab(daemon, ref);
+      daemon.sessions.recordUrl(ref.instanceId, ref.tabId, described.url);
+      return { tab: described, current: current() };
     }
 
     if (p.action === "adopt") {
@@ -199,7 +204,9 @@ export const tabs = {
       daemon.sessions.own(session, ref.instanceId, ref.tabId, owner?.sessionId === session.id ? owner.kind : "adopted");
       daemon.sessions.setCurrent(session, ref);
       await daemon.armDialogs(ref).catch(() => {});
-      return { tab: await describeTab(daemon, ref), current: current() };
+      const described = await describeTab(daemon, ref);
+      daemon.sessions.recordUrl(ref.instanceId, ref.tabId, described.url);
+      return { tab: described, current: current() };
     }
 
     const ref = await daemon.tab(session, p.tab);
@@ -278,6 +285,7 @@ export const navigate = {
     const settled = moved ? await waitForLoad(observer, 30_000, p.url !== undefined && normalizeUrl(p.url) === "about:blank") : (observer.stop(), true);
     const w = await afterWait(daemon, ref, p.wait, { netBaseline });
     const after = await pageMeta(daemon, ref);
+    daemon.sessions.recordUrl(ref.instanceId, ref.tabId, after.url);
     return { lane: "dom", tab: ref.tabId, url: after.url, title: after.title, urlChanged: after.url !== before.url, settled, waited: w.waited, hint: w.hint };
   },
 };

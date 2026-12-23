@@ -77,6 +77,8 @@ export class CdpLane {
   /** @type {Map<string, Worker>} one `run` worker per session */
   #workers = new Map();
   #nextCall = 1;
+  /** Test hook: forces visibility checks to report hidden (specs/relay.md: RLY-U10). */
+  forceHidden = false;
 
   /** @param {Daemon} daemon @param {{idleMs: number}} options */
   constructor(daemon, { idleMs }) {
@@ -236,26 +238,73 @@ export class CdpLane {
     }
   }
 
+  /**
+   * Checks `document.visibilityState` before CDP pointer/keyboard input or screenshots. If hidden,
+   * re-sends `Emulation.setFocusEmulationEnabled` and polls up to `timeoutMs` (500 ms); fails with
+   * `TAB_HIDDEN` if Chrome still refuses to render the tab (specs/relay.md).
+   * @param {TabRef} ref @param {import("playwright-core").Page} page @param {number} [timeoutMs]
+   */
+  async ensureVisible(ref, page, timeoutMs = 500) {
+    const check = async () => {
+      if (this.forceHidden) return false;
+      return page.evaluate(() => document.visibilityState === "visible").catch(() => true);
+    };
+    if (await check()) return;
+    const state = this.#states.get(ref.instanceId);
+    await state?.attachments.reemulateFocus(ref.tabId);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (await check()) return;
+    }
+    throw new BctlError("TAB_HIDDEN", "Chrome is not rendering this background tab (document.visibilityState stayed hidden)");
+  }
+
   /** @param {TabRef} ref @param {{target: string, button: "left" | "middle" | "right", doubleClick: boolean, modifiers: ("Alt" | "Control" | "Meta" | "Shift")[], timeout?: number, scroll?: "auto" | "center" | "none"}} p */
   async click(ref, p) {
     const ms = pwTimeout(p.timeout);
-    const { resolved } = await this.#withTarget(ref, p.target, (l) => l.click({ button: p.button, clickCount: p.doubleClick ? 2 : 1, modifiers: p.modifiers, timeout: ms }), p);
+    const { resolved } = await this.#withTarget(
+      ref,
+      p.target,
+      async (l, page) => {
+        await this.ensureVisible(ref, page);
+        await l.click({ button: p.button, clickCount: p.doubleClick ? 2 : 1, modifiers: p.modifiers, timeout: ms });
+      },
+      p,
+    );
     return { resolved };
   }
 
   /** @param {TabRef} ref @param {{target: string, timeout?: number, scroll?: "auto" | "center" | "none"}} p */
   async hover(ref, p) {
-    const { resolved } = await this.#withTarget(ref, p.target, (l) => l.hover({ timeout: pwTimeout(p.timeout) }), p);
+    const { resolved } = await this.#withTarget(
+      ref,
+      p.target,
+      async (l, page) => {
+        await this.ensureVisible(ref, page);
+        await l.hover({ timeout: pwTimeout(p.timeout) });
+      },
+      p,
+    );
     return { resolved };
   }
 
   /** @param {TabRef} ref @param {{key: string, target?: string, timeout?: number}} p */
   async press(ref, p) {
     if (p.target) {
-      const { resolved } = await this.#withTarget(ref, p.target, (l) => l.press(p.key, { timeout: pwTimeout(p.timeout) }), p);
+      const { resolved } = await this.#withTarget(
+        ref,
+        p.target,
+        async (l, page) => {
+          await this.ensureVisible(ref, page);
+          await l.press(p.key, { timeout: pwTimeout(p.timeout) });
+        },
+        p,
+      );
       return { focused: resolved, defaultAction: null };
     }
     const page = await this.page(ref);
+    await this.ensureVisible(ref, page);
     await page.keyboard.press(p.key).catch((e) => Promise.reject(mapPlaywrightError(e)));
     return { focused: null, defaultAction: null };
   }
@@ -266,7 +315,8 @@ export class CdpLane {
     const { resolved, result } = await this.#withTarget(
       ref,
       p.target,
-      async (l) => {
+      async (l, page) => {
+        await this.ensureVisible(ref, page);
         if (p.slowly) {
           if (await l.evaluate((e) => ("value" in e ? e.value : e.textContent) !== "", undefined, { timeout })) await l.fill("", { timeout });
           await l.pressSequentially(p.text, { timeout });
@@ -277,6 +327,28 @@ export class CdpLane {
       p,
     );
     return { resolved, value: result };
+  }
+
+  /**
+   * Drags `source` onto `target` with real mouse input (specs/tools/drag.md).
+   * @param {TabRef} ref @param {{source: string, target: string, timeout?: number}} p
+   */
+  async drag(ref, p) {
+    const timeout = pwTimeout(p.timeout);
+    const src = await this.#locate(ref, p.source, timeout);
+    /** @type {{locator: import("playwright-core").Locator, resolved: any, page: import("playwright-core").Page, cleanup: () => Promise<void>} | null} */
+    let dst = null;
+    try {
+      await this.ensureVisible(ref, src.page);
+      dst = await this.#locate(ref, p.target, timeout);
+      await src.locator.dragTo(dst.locator, { timeout });
+      return { source: src.resolved, target: dst.resolved };
+    } catch (error) {
+      throw mapPlaywrightError(error);
+    } finally {
+      await dst?.cleanup();
+      await src.cleanup();
+    }
   }
 
   /**
@@ -297,6 +369,7 @@ export class CdpLane {
   /** @param {TabRef} ref @param {{target?: string, direction?: string, amount?: number, to?: string, timeout?: number}} p */
   async wheel(ref, p) {
     const page = await this.page(ref);
+    await this.ensureVisible(ref, page);
     const metrics = () => page.evaluate(() => ({ x: scrollX, y: scrollY, height: document.scrollingElement?.scrollHeight ?? 0, view: innerHeight, width: innerWidth }));
     const before = await metrics();
     let point = { x: before.width / 2, y: before.view / 2 };
@@ -366,12 +439,37 @@ export class CdpLane {
   async screenshot(ref, p) {
     const options = { type: p.format, ...(p.format === "jpeg" && { quality: 80 }) };
     let buffer;
-    if (p.target) buffer = (await this.#withTarget(ref, p.target, (l) => l.screenshot(options))).result;
-    else {
+    if (p.target) {
+      buffer = (
+        await this.#withTarget(ref, p.target, async (l, page) => {
+          await this.ensureVisible(ref, page);
+          return l.screenshot(options);
+        })
+      ).result;
+    } else {
       const page = await this.page(ref);
+      await this.ensureVisible(ref, page);
       buffer = await page.screenshot({ ...options, fullPage: Boolean(p.fullPage) }).catch((e) => Promise.reject(mapPlaywrightError(e)));
     }
     return { base64: buffer.toString("base64"), ...imageSize(buffer) };
+  }
+
+  /**
+   * Prints the tab to a PDF buffer via CDP `Page.printToPDF` (specs/tools/pdf.md).
+   * @param {TabRef} ref @param {{landscape?: boolean, printBackground?: boolean}} p
+   */
+  async pdf(ref, p) {
+    const state = this.#state(ref);
+    const page = await this.page(ref);
+    const title = await page.title().catch(() => "");
+    const { data } = /** @type {{data: string}} */ (
+      await state.attachments.send(ref.tabId, undefined, "Page.printToPDF", {
+        printBackground: p.printBackground !== false,
+        landscape: Boolean(p.landscape),
+        preferCSSPageSize: true,
+      })
+    );
+    return { buffer: Buffer.from(data, "base64"), title };
   }
 
   /**

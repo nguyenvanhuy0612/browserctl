@@ -11,6 +11,8 @@ export const HINTS = {
   NO_TAB: "Open or select a tab first: tabs({action: \"new\"}).",
   TAB_NOT_OWNED: "Use a tab from tabs({action: \"list\"}) marked as yours, or adopt it.",
   TAB_CLOSED: "The tab is gone. Check tabs({action: \"list\"}).",
+  TAB_HIDDEN: 'Chrome is not rendering this background tab. Read it with snapshot or read (lane: "dom"), or bring it to the front with tabs({action: "select", focus: true}).',
+  PAUSED: "The user paused browserctl in the extension popup. Ask them to click Resume before retrying.",
   PAGE_UNSCRIPTABLE: "Extensions cannot act on this page. Navigate elsewhere.",
   INVALID_TARGET: "Use a ref from snapshot (e5) or a valid Playwright selector.",
   REF_NOT_FOUND: "The element is gone or the page changed. Take a new snapshot.",

@@ -30,6 +30,7 @@ Reads the daemon's state; touches no page. With `allowDebugger`, clears the flag
 | `browsers[].name`, `version` | string | yes | `Chrome`, `157.0...` |
 | `browsers[].extension` | `{version, protocol, outdated}` | yes | `outdated` when the protocol differs from the daemon's |
 | `browsers[].userScripts` | boolean | yes | "Allow User Scripts" is on (`evaluate` without the bar) |
+| `browsers[].paused` | boolean | yes | the user clicked Stop in the extension popup (`extension-ui.md`) |
 | `browsers[].debuggerCanceled` | boolean | yes | the user pressed Cancel; CDP-lane calls refused |
 | `browsers[].attached` | `{tab, idleSecondsLeft, pins[]}[]` | yes | debugger attachments and why they stay |
 | `browsers[].myTabs` | `{tab, url, title, current}[]` | yes | this session's tabs |

@@ -2,6 +2,8 @@
 // CDP lane: trusted input, background rendering, screenshots, response bodies, run, idle detach.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { after, afterEach, before, describe, test } from "node:test";
 import { freshPage, pageLog, sleep, startHarness } from "./harness.js";
 
@@ -485,18 +487,117 @@ describe("common action parameters, cdp", () => {
   });
 });
 
+describe("new tools (pdf, drag, batch, downloads fetch)", () => {
+  test("PDF-E01 saves a real PDF from a background tab with default path and explicit landscape path", async () => {
+    const s = h.newSession();
+    await freshPage(h, s);
+    const r1 = await h.ok("pdf", {}, s);
+    assert.equal(r1.lane, "cdp");
+    assert.ok(r1.pages >= 1);
+    assert.ok(r1.bytes > 100);
+    assert.equal(fs.readFileSync(r1.path).subarray(0, 5).toString("latin1"), "%PDF-");
+
+    const outPath = path.join(os.tmpdir(), `bctl-pdf-e01-${Date.now()}.pdf`);
+    try {
+      const r2 = await h.ok("pdf", { path: outPath, landscape: true }, s);
+      assert.equal(r2.path, outPath);
+      assert.equal(fs.readFileSync(outPath).subarray(0, 5).toString("latin1"), "%PDF-");
+    } finally {
+      fs.rmSync(outPath, { force: true });
+    }
+  });
+
+  test("DRAG-E01 drags both pointer-driven and HTML5 draggable cards in a background tab", async () => {
+    const s = h.newSession();
+    await freshPage(h, s, "drag.html");
+    const r1 = await h.ok("drag", { source: "#p-card", target: "#p-done" }, s);
+    assert.equal(r1.lane, "cdp");
+    assert.equal(r1.outcome.domChanged, true);
+    const r2 = await h.ok("drag", { source: "#h-card", target: "#h-done" }, s);
+    assert.equal(r2.lane, "cdp");
+    assert.deepEqual(await pageLog(h, s), ["pointer-moved", "html5-moved"]);
+  });
+
+  test("BAT-E01 multi-step commands batch runs navigate, type, click, and eval with verbatim regex backslashes", async () => {
+    const s = h.newSession();
+    const res = await h.ok(
+      "batch",
+      {
+        commands: [
+          `navigate ${h.base}/page.html`,
+          'type #name "Ada 42"',
+          "click #native",
+          'eval "() => /\\d+/.exec(document.querySelector(\'#name\').value)?.[0]"',
+        ].join("\n"),
+      },
+      s,
+    );
+    assert.equal(res.completed, 4);
+    assert.equal(res.total, 4);
+    assert.equal(res.results[3].result.value, "42");
+  });
+
+  test("DL-E02 downloads fetch downloads relative URL and link target in DOM lane without attaching debugger", async () => {
+    const s = h.newSession();
+    const pageUrl = h.content(`<!doctype html><title>Fetch DL</title><a id="dl" href="/page.html" download="saved-page.html">Download</a>`);
+    await h.ok("navigate", { url: pageUrl }, s);
+    // Wait out any prior CDP attachment idle timer so we verify zero debugger attachments occur.
+    for (let i = 0; i < 60 && (await h.ok("status", {}, s)).browsers[0].attached.length; i++) await sleep(100);
+
+    const byUrl = await h.ok("downloads", { action: "fetch", url: "/page.html" }, s);
+    assert.equal(byUrl.lane, "dom");
+    assert.ok(byUrl.bytes > 50);
+    assert.match(fs.readFileSync(byUrl.path, "utf8"), /Native button/);
+
+    const byTarget = await h.ok("downloads", { action: "fetch", target: "#dl" }, s);
+    assert.equal(byTarget.lane, "dom");
+    assert.equal(path.basename(byTarget.path), "saved-page.html");
+    assert.match(fs.readFileSync(byTarget.path, "utf8"), /Native button/);
+    assert.deepEqual((await h.ok("status", {}, s)).browsers[0].attached, []);
+  });
+});
+
 describe("popup", () => {
   test("UI-E01 / UI-E02 popup shows connection, alias, user scripts and attachments", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     const idle = await h.popupText();
     assert.match(idle, /Connection\s+Connected/);
+    assert.match(idle, /Control\s+Active/);
     assert.match(idle, new RegExp(`Alias\\s+${h.daemon.browsers.connected()[0].alias}`));
     assert.match(idle, /Allow User Scripts\s+On/);
     // tabs of earlier tests stay attached until the harness's 3 s idle detach: wait them out
     for (let i = 0; i < 60 && (await h.ok("status", {}, s)).browsers[0].attached.length; i++) await sleep(100);
     await h.ok("click", { target: "#native", lane: "cdp" }, s);
     assert.match(await h.popupText(), /Attached to 1 tab/);
+  });
+
+  test("UI-E04 clicking Stop in the popup detaches CDP and blocks DOM/CDP calls until Resume", async () => {
+    const s = h.newSession();
+    await freshPage(h, s);
+    await h.ok("click", { target: "#native", lane: "cdp" }, s);
+    assert.equal((await h.ok("status", {}, s)).browsers[0].attached.length, 1);
+
+    const stoppedText = await h.clickPopup("#pause");
+    try {
+      assert.match(stoppedText, /Control\s+Paused/);
+      const st = await h.ok("status", {}, s);
+      assert.equal(st.browsers[0].paused, true);
+      assert.equal(st.browsers[0].attached.length, 0);
+
+      const domBlocked = await h.call("click", { target: "#native", lane: "dom" }, s);
+      assert.equal(domBlocked.ok, false);
+      assert.equal(domBlocked.error.code, "PAUSED");
+
+      const cdpBlocked = await h.call("click", { target: "#native", lane: "cdp" }, s);
+      assert.equal(cdpBlocked.ok, false);
+      assert.equal(cdpBlocked.error.code, "PAUSED");
+    } finally {
+      const resumedText = await h.clickPopup("#pause");
+      assert.match(resumedText, /Control\s+Active/);
+    }
+    const afterResume = await h.ok("click", { target: "#native", lane: "dom" }, s);
+    assert.equal(afterResume.ok, true);
   });
 });
 
