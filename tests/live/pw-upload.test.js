@@ -157,15 +157,19 @@ describe("upload", () => {
     assert.deepEqual(stored, { name: "file-to-upload.txt", text: "contents of the file" });
   });
 
-  test("UP-E05 the input by its snapshot ref; a missing path, then a real one", async () => {
+  test("UP-E01 / UP-E04 / UP-E05 the input by its snapshot ref: a missing path leaves it untouched, then a real one is attached in the DOM lane", async () => {
     const page = open();
     await page.setContent(`<input type="file" /><button>Button</button>`);
     const ref = /** @type {string} */ (refIn((await h.ok("snapshot", {}, page.session)).snapshot, 'button "Choose File"'));
     assert.ok(ref);
+    await recordEvents(page, "input");
     await failsWith(page.setInputFiles(ref, [path.join(scratch, "missing.txt")]), "FILE_NOT_FOUND");
+    assert.equal(await page.$eval("input", (/** @type {HTMLInputElement} */ input) => input.files?.length), 0);
     const real = path.join(scratch, "retry.txt");
     fs.writeFileSync(real, "retry");
     const r = await page.setInputFiles(ref, [real]);
+    assert.equal(r.lane, "dom");
     assert.deepEqual(r.files.map((/** @type {any} */ f) => f.name), ["retry.txt"]);
+    assert.deepEqual(await page.evaluate("window.__events"), ["input", "change"]);
   });
 });

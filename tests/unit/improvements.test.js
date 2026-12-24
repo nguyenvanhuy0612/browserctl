@@ -214,6 +214,12 @@ test("PDF-U01 safeFileName, reserved names, non-overwriting sequence, explicit o
       assert.equal(res.pages, 2);
       assert.equal(res.bytes, fakePdf.length);
       assert.ok(fs.existsSync(res.path));
+
+      // a relative path would land in the daemon's folder, not the caller's
+      const relative = await call("pdf", { path: "page.pdf" });
+      assert.equal(relative.error?.code, "INVALID_PARAMS");
+      assert.match(relative.error.message, /path must be absolute/);
+      assert.ok(!fs.existsSync(path.resolve("page.pdf")));
     } finally {
       browser.close();
       await close();
@@ -366,6 +372,11 @@ test("DL-U04 downloads fetch validates args, decodes Content-Disposition UTF-8, 
     const f3 = await call("downloads", { action: "fetch", url: "/export", path: custom });
     assert.equal(f3.ok, true);
     assert.equal(f3.path, custom);
+
+    const relative = await call("downloads", { action: "fetch", url: "/export", path: "out.csv" });
+    assert.equal(relative.error?.code, "INVALID_PARAMS");
+    assert.match(relative.error.message, /path must be absolute/);
+    assert.ok(!fs.existsSync(path.resolve("out.csv")));
 
     // Oversized resource fails with INVALID_PARAMS
     nextFetch = /** @type {any} */ ({ ok: false, code: "INVALID_PARAMS", message: `resource exceeds maximum size of ${DOWNLOAD_MAX_BYTES} bytes` });

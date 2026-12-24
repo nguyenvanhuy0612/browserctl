@@ -519,13 +519,14 @@ export const pdf = {
   inputSchema: {
     type: "object",
     properties: {
-      path: { type: "string", minLength: 1, description: "Destination file path (overwrites when given)." },
+      path: { type: "string", minLength: 1, description: "Absolute destination file path (overwrites when given)." },
       landscape: { type: "boolean", default: false },
       printBackground: { type: "boolean", default: true },
       tab,
     },
   },
   async handler(p, { daemon, session }) {
+    if (p.path && !path.isAbsolute(p.path)) throw new BctlError("INVALID_PARAMS", "path must be absolute");
     const ref = await daemon.tab(session, p.tab);
     const { buffer, title } = await cdp(daemon).pdf(ref, p);
     const defaultName = `${safeFileName(String(title || "").replace(/\s+/g, " "), "page")}.pdf`;

@@ -12,7 +12,7 @@ Save the page as a PDF file using CDP `Page.printToPDF`, without requiring the a
 
 | Name | Type | Required | Default | Allowed values / constraints | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `path` | string | no | `~/.browserctl/out/<safeTitle>.pdf` | file path on the daemon's host | where to save (overwrites when explicit; auto-named files append ` (1)`, ` (2)`... via exclusive create to avoid overwriting) |
+| `path` | string | no | `~/.browserctl/out/<safeTitle>.pdf` | absolute path on the daemon's host; a relative one is `INVALID_PARAMS`, nothing is printed (the CLI resolves `--path` first, `interface.md`) | where to save (overwrites when explicit; auto-named files append ` (1)`, ` (2)`... via exclusive create to avoid overwriting) |
 | `landscape` | boolean | no | `false` | | print in landscape orientation |
 | `printBackground` | boolean | no | `true` | | include background graphics and colors |
 | `tab` | integer | no | session's current tab | owned tab | which tab |
@@ -54,7 +54,7 @@ Save the current page as a PDF file (CDP lane). Returns path, pages, and bytes.
 
 | ID | Kind | Case | Asserts |
 | --- | --- | --- | --- |
-| PDF-U01 | unit | `safeFileName` sanitization, reserved Windows names, non-overwriting `(1)`/`(2)` auto-naming, explicit `path` overwrite, and PDF page counting | sanitized names, non-overwriting sequence, explicit overwrite, exact page count and bytes |
+| PDF-U01 | unit | `safeFileName` sanitization, reserved Windows names, non-overwriting `(1)`/`(2)` auto-naming, explicit `path` overwrite, and PDF page counting, a relative `path` | sanitized names, non-overwriting sequence, explicit overwrite, exact page count and bytes; a relative `path` is `INVALID_PARAMS` |
 | PDF-E01 | live | save fixture page as PDF (default path and explicit `landscape: true` path) | files start with `%PDF-`, `pages >= 1`, `bytes > 0`, `lane: "cdp"` |
 
 ## Edge cases left out

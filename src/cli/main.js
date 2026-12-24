@@ -144,6 +144,8 @@ async function main() {
     return 2;
   }
   const { params, options } = parseFlags(rest, tool.inputSchema);
+  // a relative --path means the caller's folder; the daemon runs in another one
+  if (params.path && !path.isAbsolute(params.path)) params.path = path.resolve(params.path);
   const result = await callTool(command, params, { session: options.session, client: "cli" });
   console.log(options.pretty ? JSON.stringify(result, null, 2) : JSON.stringify(result));
   return result.ok ? 0 : 1;

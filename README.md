@@ -39,7 +39,7 @@ This copies the extension to a permanent folder (such as `~/.browserctl/extensio
 2. Click **Load unpacked** and select the folder printed above.
 3. Open the extension's **Details** and turn on **Allow User Scripts** so page scripts work smoothly on strict websites.
 
-After future upgrades, run `browserctl extension path` again and click **Reload** in `chrome://extensions`. The background service updates itself automatically on the next call.
+After future upgrades, run `browserctl extension path` again and click **Reload** in `chrome://extensions`. From 1.0.7 on, the background service updates itself on the next call; when upgrading from an older version, run `browserctl daemon stop` once.
 
 ### 3. Connect Your AI Assistant
 
@@ -174,7 +174,8 @@ git clone https://github.com/nguyenvanhuy0612/browserctl.git
 cd browserctl
 npm install && npm run build
 npm test                          # unit tests
-npm run test:live                 # live browser test suite
+npm run test:live                 # live browser test suite (headless, no window)
+npm run test:live:headed          # the few live tests that need a window (screen unlocked)
 npm run preflight                 # full validation gates
 node tests/eval/run.js --scripted # hard-task benchmark baseline
 ```

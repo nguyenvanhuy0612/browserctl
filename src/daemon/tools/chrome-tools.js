@@ -210,6 +210,7 @@ const DOWNLOAD_ACTIONS = {
     if ((p.url === undefined) === (p.target === undefined)) {
       throw new BctlError("INVALID_PARAMS", "downloads fetch requires exactly one of url or target");
     }
+    if (p.path && !path.isAbsolute(p.path)) throw new BctlError("INVALID_PARAMS", "path must be absolute");
     const ref = await daemon.tab(session, p.tab);
     const frameId = p.target ? Daemon.frameOf(p.target) : 0;
     const fetched = await daemon.dom(
@@ -243,7 +244,7 @@ export const downloads = {
       timeout: { type: "number", minimum: 1, maximum: 300, default: 30 },
       url: { type: "string", minLength: 1, description: "For fetch: absolute or relative URL to fetch in page." },
       target,
-      path: { type: "string", minLength: 1, description: "For fetch: destination file path." },
+      path: { type: "string", minLength: 1, description: "For fetch: absolute destination file path." },
       tab,
       browser: { type: "string", minLength: 1 },
     },

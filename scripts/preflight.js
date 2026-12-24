@@ -2,7 +2,7 @@
 // @ts-check
 // Release gates. Nothing is published unless every gate passes.
 // Usage: node scripts/preflight.js [--live] [--release]
-//   --live     also run the live suites (Chrome for Testing; minutes)
+//   --live     also run the live suites (Chrome for Testing): headless, then the tests that open a window
 //   --release  also check the version strings and the CHANGELOG entry for the version
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -98,7 +98,10 @@ if (args.has("--release")) {
     return version;
   });
 }
-if (args.has("--live")) gate("live tests", () => counts(run(npm, ["run", "test:live"])));
+if (args.has("--live")) {
+  gate("live tests", () => counts(run(npm, ["run", "test:live"])));
+  gate("live tests, headed", () => counts(run(npm, ["run", "test:live:headed"])));
+}
 
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.detail ? `  ${r.detail.split("\n").join("\n      ")}` : ""}`);
 const failed = results.filter((r) => !r.ok).length;

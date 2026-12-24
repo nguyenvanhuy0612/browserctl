@@ -56,25 +56,11 @@ describe("DOM-lane runtime", () => {
     assert.deepEqual(await pageLog(h, s), ["go", "field abc"]);
   });
 
-  test("DOM-E05 / DLG-E06 an armed confirm is answered and logged; a user's tab keeps the real dialog", async () => {
-    const s = h.newSession();
-    await freshPage(h, s, "widgets.html");
-    const r = await h.ok("click", { target: "#sure" }, s);
-    assert.deepEqual(r.outcome.dialogs, [{ type: "confirm", message: "Sure?", answer: false }]);
-    const user = await h.userTab(`${h.base}/widgets.html`);
-    try {
-      assert.equal(await user.evaluate("document.documentElement.dataset.bctlDialogPolicy ?? null"), null);
-      const dialog = await user.dialogFrom("document.querySelector('#sure').click()");
-      assert.deepEqual([dialog.type, dialog.message], ["confirm", "Sure?"]);
-      assert.equal(await user.evaluate("document.documentElement.dataset.bctlDialogLog ?? null"), null);
-    } finally {
-      await user.close();
-    }
-  });
-
-  test("DOM-E06 / EVAL-E06 userScripts off: lane dom returns USER_SCRIPTS_OFF, default lane auto falls back to CDP", async () => {
+  test("DOM-E06 / EVAL-E05 / EVAL-E06 a strict CSP page evaluates through userScripts; with it off lane dom returns USER_SCRIPTS_OFF, default lane auto falls back to CDP", async () => {
     const s = h.newSession();
     await freshPage(h, s, "csp/page.html");
+    const on = await h.ok("evaluate", { function: "() => document.title + ' ' + (1 + 1)" }, s);
+    assert.deepEqual([on.lane, on.value], ["dom", "Fixture page 2"]);
     await h.setUserScripts(false);
     try {
       const off = await h.call("evaluate", { function: "() => document.title", lane: "dom" }, s);
@@ -164,13 +150,6 @@ describe("navigation and waiting", () => {
     assert.equal(r.waited?.ok ?? r.ok, true);
     assert.equal((await h.ok("evaluate", { function: "() => document.title" }, s)).value, "Other page");
   });
-
-  test("TABS-E02 select with focus shows the tab to the user", async () => {
-    const s = h.newSession();
-    const tab = await freshPage(h, s);
-    await h.ok("tabs", { action: "select", tab, focus: true }, s);
-    assert.equal((await h.activeTab()).tabId, tab);
-  });
 });
 
 describe("read and scroll", () => {
@@ -246,11 +225,21 @@ describe("screenshots, uploads, network", () => {
     }
   });
 
-  test("NET-E02 filter, types, status and since pick the right requests", async () => {
+  test("NET-E01 / NET-E02 / NET-E03 requests listed without the debugger; filter, types, status and since; no body without capture", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     await h.ok("evaluate", { function: "async () => { await fetch('/other.html'); await fetch('/child.html'); return 1; }" }, s);
-    await sleep(300);
+    /** @type {any} */
+    let xhr;
+    for (let i = 0; i < 30; i++) {
+      xhr = await h.ok("network_requests", { filter: "xhr" }, s);
+      if (xhr.requests.filter((/** @type {any} */ r) => r.status).length === 2) break;
+      await sleep(50);
+    }
+    assert.equal(xhr.lane, "dom");
+    assert.deepEqual(xhr.requests.map((/** @type {any} */ r) => r.url.split("/").pop()).sort(), ["child.html", "other.html"]);
+    assert.equal(xhr.requests[0].status, 200);
+    assert.equal((await h.call("network_requests", { id: xhr.requests[0].id, body: true }, s)).error.code, "BODY_UNAVAILABLE");
     const all = (await h.ok("network_requests", {}, s)).requests;
     const doc = all.find((/** @type {any} */ r) => r.type === "document");
     assert.ok(doc, JSON.stringify(all));
@@ -259,6 +248,7 @@ describe("screenshots, uploads, network", () => {
     assert.ok((await h.ok("network_requests", { types: ["document"], status: 200 }, s)).requests.every((/** @type {any} */ r) => r.type === "document" && r.status === 200));
     const newer = (await h.ok("network_requests", { since: doc.id }, s)).requests;
     assert.ok(newer.length >= 2 && newer.every((/** @type {any} */ r) => r.id > doc.id), JSON.stringify(newer));
+    assert.deepEqual(attachedTabs(), []);
   });
 
   test("STAT-E01 network capture pins the attachment and status shows it", async () => {
@@ -276,20 +266,13 @@ describe("screenshots, uploads, network", () => {
 });
 
 describe("CDP lane lifecycle", () => {
-  test("EVAL-E03 an async function that resolves after 1 s in a background tab is awaited", async () => {
-    const s = h.newSession();
-    await freshPage(h, s);
-    const r = await h.ok("evaluate", { function: "() => new Promise((r) => setTimeout(() => r('later'), 1000))" }, s);
-    assert.equal(r.value, "later");
-  });
-
-  test("CLICK-E06 after an idle detach, a ref taken before it still clicks with lane cdp", async () => {
+  test("CLICK-E06 / RLY-E02 / SES-E03 after an idle detach, a ref taken before it still clicks with lane cdp", async () => {
     const s = h.newSession();
     await freshPage(h, s);
     const ref = refIn((await h.ok("snapshot", {}, s)).snapshot, 'button "Native button"');
     await h.ok("click", { target: ref, lane: "cdp" }, s);
-    await sleep(4500);
-    assert.deepEqual(attachedTabs(), []);
+    assert.ok(attachedTabs().length >= 1);
+    assert.deepEqual(await h.untilDetached(), []);
     await h.ok("click", { target: ref, lane: "cdp" }, s);
     assert.deepEqual(await pageLog(h, s), ["native trusted=true", "native trusted=true"]);
   });

@@ -208,7 +208,7 @@ Save the current page as a PDF file (CDP lane). Returns path, pages, and bytes.
 
 | Parameter | Type | Required | Default | Limits | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `path` | string | no |  |  | Destination file path (overwrites when given). |
+| `path` | string | no |  |  | Absolute destination file path (overwrites when given). |
 | `landscape` | boolean | no | `false` |  |  |
 | `printBackground` | boolean | no | `true` |  |  |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
@@ -306,7 +306,7 @@ List, wait for, cancel Chrome downloads, or fetch a URL/target in the page conte
 | `timeout` | number | no | `30` | 1 to 300 |  |
 | `url` | string | no |  |  | For fetch: absolute or relative URL to fetch in page. |
 | `target` | string | no |  |  | A ref (e5) or a locator (#id, label=Email, role=button[name="Save"], ...). |
-| `path` | string | no |  |  | For fetch: destination file path. |
+| `path` | string | no |  |  | For fetch: absolute destination file path. |
 | `tab` | integer | no |  | at least 0 | Tab id from tabs list. Default: your current tab. |
 | `browser` | string | no |  |  |  |
 

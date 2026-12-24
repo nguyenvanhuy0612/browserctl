@@ -47,7 +47,7 @@ extension (`interface.md`). The extension includes `paused` in `hello` and `ext.
 | --- | --- | --- | --- |
 | UI-U01 | unit | extension reports `paused: true` via `hello` or `browser.paused`, refuses action with `PAUSED`, then resumes | `status` reports `paused: true` and setup note; refused call returns `PAUSED` with hint; `browser.paused { paused: false }` clears it |
 | UI-E01 | live | popup page with the daemon running | shows `Connected`, the alias, user scripts `On` |
-| UI-E02 | live | after earlier attachments idle out, a trusted click, popup | `Attached to 1 tab` |
+| UI-E02 | live | after earlier attachments idle out, a `lane: "cdp"` click, popup | `Attached to 1 tab` |
 | UI-E03 | live | Errors page after opening the popup | empty |
 | UI-E04 | live | clicking Stop in the popup while a tab is CDP-attached, calling DOM and CDP tools, then clicking Resume | Stop detaches the debugger immediately, DOM and CDP calls fail with `PAUSED`, Resume restores calls, Errors page stays empty |
 | UI-S01 | manual | owner opens the popup on Chrome | connection and alias visible |

@@ -17,6 +17,8 @@ export const base = `http://127.0.0.1:${port}`;
 export const home = process.env.BROWSERCTL_HOME ?? path.join(os.homedir(), ".browserctl");
 
 const STARTING_GRACE_MS = 15_000;
+/** Daemons before this version serve their API under /v1 (specs/interface.md). */
+const OLDEST_USABLE_DAEMON = "1.0.5";
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -127,7 +129,18 @@ export async function ensureDaemon(opts = {}) {
       if (autoStart === "manual") return;
       // Client is strictly newer than the running daemon: request graceful shutdown and replace it.
       markStarting(clientVersion, startingFile);
-      await shutdownDaemon(targetBase);
+      if (!(await shutdownDaemon(targetBase))) {
+        // 1.0.6 and older have no shutdown route: use that daemon if this client still speaks its API
+        const running = await health(targetBase);
+        if (running && compareVersions(clientVersion, running.version) > 0) {
+          unmarkStarting(startingFile);
+          const older = `the running daemon is ${running.version}, older than this client (${clientVersion}), and did not accept a shutdown request`;
+          if (compareVersions(running.version, OLDEST_USABLE_DAEMON) < 0) throw new Error(`${older}; this client cannot use it. Stop it with: browserctl daemon stop`);
+          console.error(`browserctl: ${older}; using it. To upgrade, run: browserctl daemon stop`);
+          return;
+        }
+        continue;
+      }
       const waitGone = Date.now() + 10_000;
       while (Date.now() < waitGone) {
         const check = await health(targetBase);

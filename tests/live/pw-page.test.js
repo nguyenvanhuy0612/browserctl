@@ -64,7 +64,7 @@ for (const lane of LANES) {
 }
 
 describe("dialogs, playwright-mcp dialogs.spec.ts", () => {
-  test("DLG-E07 alerts, confirms and a prompt opened by clicks are reported with the answers given", async () => {
+  test("CLICK-E05 / DLG-E01 / DLG-E02 / DLG-E07 alerts, confirms and a prompt opened by clicks are reported with the answers given", async () => {
     const page = open("dom");
     await page.setContent(`<button onclick="alert('Alert')">Alert</button><button onclick="alert('Alert 1'); alert('Alert 2')">Two</button>
       <button onclick="window.__confirm = confirm('Confirm')">Confirm</button><button onclick="window.__prompt = prompt('Prompt')">Prompt</button>`);
@@ -115,7 +115,7 @@ describe("navigate", () => {
     assert.equal((await page.goto("about:blank")).url, "about:blank");
   });
 
-  test("NA-023 / NA-024 / NA-029 a bad URL, a bad certificate and a refused connection are NAVIGATION_FAILED with Chrome's error", async () => {
+  test("NAV-E03 / NA-023 / NA-024 / NA-029 a bad URL, a bad certificate and a refused connection are NAVIGATION_FAILED with Chrome's error", async () => {
     const page = open("dom");
     await page.goto(EMPTY());
     for (const [url, error] of [

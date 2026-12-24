@@ -74,6 +74,7 @@ passed on the owner's Chrome).
 
 | Date | Scope | Reviewer | Result |
 | --- | --- | --- | --- |
+| 2026-12-24 | 1.0.7 before publishing. `interface.md`: a daemon that refuses `POST /daemon/shutdown` is not replaced (1.0.5 and 1.0.6 are used with a warning, 1.0.4 and older are an error naming `browserctl daemon stop`); the MCP response cap applies only to `snapshot`, `read`, `get`, `network_requests` and `downloads`, which can lift it, so `evaluate`, `run` and `batch` are returned whole; the CLI resolves a relative `--path`. `tools/pdf.md`, `tools/downloads.md`: relative paths are refused. `tools/batch.md`: `wait` takes seconds. `ws` 8.23.4 (GHSA-37g9-w4hg-h9qr). Live suite: headless by default with files in parallel, duplicate cases merged, and a headed set of the tests that check what a person sees (section Live suite below; rows of `relay.md` and `extension-ui.md` reworded to `lane: "cdp"`) | owner direction, including the choice of the headed set. Daemon, cap and path changes: a reviewer subagent (read-only); first pass not approved (1.0.4 daemons announced as used and then failing on `/v1`; a cut `batch` result could only be read by repeating its actions; unguarded cap wiring), final `spec delta approved` for both deltas, its one low finding on the CLI path fixed. Tests: a second subagent, with its own read-only review of the first merge | New API-U15, API-U17, API-U18, PDF-U01 and DL-U04 cases seen failing first; the MCP wiring test fails when the server drops the call's arguments. New client against real 1.0.4, 1.0.5 and 1.0.6 daemons on throwaway ports: as specified. `npm run preflight -- --live` passed every gate (headless 365, headed 13, no failure or skip; reported by the test subagent). Final tree: `npm run preflight -- --release` all gates passed (unit 116 pass; 569 spec IDs; 56 packed files); `npm run test:live` 365 pass, 0 fail, 0 skipped in 78 s (862 s before, headed, one file at a time). Open, not changed: going `back` to `about:blank` did not finish within the harness's 25 s; SS-011 and SHOT-E05 captured at 2x in a window whose `devicePixelRatio` was 1; one cdp click in a parallel headed run reported success and did not reach the page (456 repeats did not reproduce it). |
 | 2026-12-23 | BrowserMCP-inspired improvements (spec-first, tests, implementation): daemon auto-upgrade replacement (`POST /daemon/shutdown`, `pid` in `/health`, `daemon-<port>.starting.json`, `compareVersions`), CDP `document.visibilityState` pre-input/screenshot guard (`TAB_HIDDEN`), tab `lastUrl` reuse guard on browser reconnect (`SES-U14`), extension popup Stop/Resume pause switch (`PAUSED`, `browser.paused`, `detachAll`, `status.browsers[].paused`), unified MCP output caps (`src/mcp/output.js`: `RESPONSE_CAP=80000`, `MAX_IMAGES=3`, `cap`, `capTail`) and `BROWSERCTL_MCP_PROFILE=compact`, new tools `help`, `pdf`, `drag`, `batch` (verbatim backslash quoting for `eval`/`evaluate`), `downloads({action: "fetch"})` in DOM lane, and hard-task eval harness (`tests/eval/`) | owner prioritized direction (`docs/internal/browsermcp-improvements.md`); author spec-first + preflight/live verification | `npm run preflight`: all 8 gates passed (build, lint, typecheck, deprecations, 113 unit tests, 567 spec IDs, `docs/TOOLS.md`, 56 packed files / 0.8 MB). `tests/live/cdp-lane.test.js`: 42/42 passed including `PDF-E01`, `DRAG-E01`, `BAT-E01`, `DL-E02`, `UI-E04`, and `API-E01`/`UI-E03` (Errors page empty). `node tests/eval/run.js --scripted`: 9/9 hard tasks passed (32 calls, 1 CDP call). |
 | 2026-12-15 | Release candidate 1.0.6. Code Mode (`src/mcp/codemode.js`, its unit tests, the `browserctl-codemode` bin) moved off `main` to the local branch `feat/codemode`: no spec, a `node:vm` sandbox that host-realm functions escape, a timeout that does not cancel. Contenteditable follow-up in `tools/type.md` steps 2 and 3 and `dom-lane.md`: an insertion without a newline inside one text node edits it in place; `typeChars` yields one task per character in a contenteditable and stops at an absolute `deadline` (5 s plus 25 ms per character) with `TIMEOUT`; keys follow focus. New tests TYPE-E10, TYPE-E11 | owner direction (Code Mode to a feature branch; focus on agents controlling the browser with few bugs); reviewer subagent (read-only), four passes: focus policy, call deadline and cancellation, deadline origin, check placement and the last-character exception, all addressed; final verdict `spec delta approved`, no findings | Source: `node temp/editor-ab.mjs` through the owner's daemon on Chrome 156 (`chrome-4`), own background tabs on public demo pages, captured 2026-12-15. 1.0.5 runtime: Lexical `type` left the text unchanged, Draft.js `type` crashed the editor, Trix ignored Enter, ProseMirror and Slate passed. 1.0.6 runtime: Lexical, ProseMirror, Slate and Trix pass fill, refill, `slowly`, key and Enter; Draft.js passes fill and refill, not key by key (recorded in `tools/type.md`). Quill, CKEditor 5 and TipTap demos exposed no usable editor to the script: not measured. `slowly` cost 3 to 8 ms per character; 3000 characters hit the old fixed 10 s limit. TYPE-E10 fails with either fix disabled. `npm run preflight -- --live`: all gates passed (unit 99 pass; 548 spec IDs; live 382 pass, 0 fail, 0 skipped). Versions set to 1.0.6; `node scripts/preflight.js --release` all gates passed (versions 1.0.6). `BROWSERCTL_BROWSER=chrome-3 node tests/site/real-chrome.js` (the script now takes a browser alias, three browsers being connected): 7 pass, 5 fail, 1 informational; the five failures (SNAP-S01, TYPE-S01, HOV-S01, SCR-S01, CLICK-S01) all need a signed-in Facebook and the page was "Facebook – log in or sign up", while navigate, evaluate, the request log, the background screenshot, `read` on GitHub and status passed. The site check has therefore not passed, so `dom-lane.md`, `tools/type.md` and `tools/press_key.md` stay `implemented`. |
 | 2026-12-15 | Replace deprecated MCP `Server` construction with `McpServer` while retaining custom JSON Schema request handlers through its documented underlying `server`; remove runtime `execCommand` uses for contenteditable fill/type/Enter/select-all with cancellable Range edits; replace deprecated frameset interface access with prototype lookup by tag string | owner selected Range editing and accepted no native undo history; independent spec review, then author implementation | TypeScript deprecated-usage diagnostics 0; `npm run typecheck`, `npm test` (101 pass), and full `tests/live/dom-lane.test.js` (71 pass) passed. TYPE-E07..E09 and KEY-E08 cover event payloads, trust, Range behavior, undo and newline/cancellation cases. The five untagged Code Mode unit tests reported by the spec-ID script at that point left `main` the same day (next row). |
@@ -130,6 +131,51 @@ Status: implemented
 | DEP-U01 | unit | a deprecated declaration is imported and called from an extra runtime script; a non-deprecated function is also called | failing exit and a deprecation diagnostic at the caller; no finding on the current API |
 | DEP-U02 | unit | an unused deprecated declaration and a plain-text `@deprecated` mention | successful exit with no deprecation findings |
 | DEP-U03 | unit | malformed project configuration | failing exit and a TypeScript configuration diagnostic |
+
+## Live suite
+
+Status: implemented
+
+The live tests drive Chrome for Testing through the harness (`tests/live/harness.js`): each test
+file is one `node --test` process with its own daemon, port, temporary profile and browser. There
+are two sets, and a test is in one of them.
+
+1. **Window set.** These run with a browser window, and only these, chosen by the owner:
+
+   | Group | Tests |
+   | --- | --- |
+   | The user's view | SES-E01/TABS-E01, CLICK-E01/E02, CLICK-E04, RLY-E01, RUN-E06, TABS-E02 |
+   | Toolbar popup | UI-E01/E02, UI-E04 |
+   | Native dialogs | DOM-E09, DOM-E05/DLG-E06 |
+   | Focus | AR-077 |
+   | A page that paints nothing | RLY-E05 |
+   | Errors page of that browser | API-E01/UI-E03 |
+
+2. **How it runs.** `tests/live/headed/`, run by `npm run test:live:headed`: one file, one browser
+   with one window, one test after another. The screen must be on and unlocked (with a locked
+   screen an input test timed out), and a test that needs OS focus skips when another application
+   holds it. A skip is not a pass. Of these tests only RLY-E05 is known to pass headless with the
+   behaviour it guards removed (tried twice). The paint wait it guards was measured in a browser
+   with a window (`relay.md`).
+3. **Headless set.** Every other file, in Chrome's new headless mode, with the extension loaded
+   through `Extensions.loadUnpacked` and a forced device pixel ratio of 2. No window opens.
+   `BROWSERCTL_TEST_HEADED=1` gives every harness a window, to watch one file with
+   `node --test tests/live/<file>`.
+4. **What no live test shows.** No test asserts the debugging bar.
+5. **`npm run test:live`** runs `node scripts/test-live.js`: every file in `tests/live/` (not
+   `headed/`), several files at once, the longest first. The default is two thirds of the
+   processors, at least 1 and at most 10; `BROWSERCTL_TEST_CONCURRENCY=<n>` overrides it.
+6. **Inside a file** tests run one after another, except the cases that loop over `LANES` in
+   `pw-click`, `pw-fill`, `pw-keyboard`, `pw-select` and `pw-check`: `AT_ONCE` (`tests/live/pw.js`)
+   of them run side by side in the file's one browser. Each has its own session and tab, and the
+   tabs are closed when the lane's cases have all ended. A case that depends on the active tab or
+   on browser-wide state does not belong in such a group.
+7. **Result.** `npm run test:live` prints one summary in the format of `node --test` (`tests`,
+   `pass`, `fail`, `skipped`, `duration_ms`), with every failed and skipped test named. The exit
+   code is 1 when a test fails or is cancelled, when a file's process exits nonzero, and when a
+   file runs no test.
+8. **Release gate.** `npm run preflight -- --live` runs both sets as two gates, `live tests`
+   (headless) and `live tests, headed` (opens the window), so every live test runs.
 
 ## Implementation state (2026-11-15)
 

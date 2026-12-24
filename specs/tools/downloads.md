@@ -19,7 +19,7 @@ directly in the page's context (cookies + CORS) in the DOM lane without Chrome's
 | `timeout` | number | no | `30` | `1` to `300` | seconds to wait when `action: "wait"` |
 | `url` | string | no | | non-empty URL (absolute or relative to the page) | for `fetch`: URL to fetch inside the page |
 | `target` | string | no | | ref or selector of a link, image, or media element | for `fetch`: element whose `href` / `currentSrc` / `src` is fetched in its frame |
-| `path` | string | no | `~/.browserctl/out/<filename>` | file path on the daemon's host | for `fetch`: where to save (overwrites when explicit; auto-named files append ` (1)`, ` (2)`... to avoid overwriting) |
+| `path` | string | no | `~/.browserctl/out/<filename>` | absolute path on the daemon's host; a relative one is `INVALID_PARAMS`, nothing is fetched (the CLI resolves `--path` first, `interface.md`) | for `fetch`: where to save (overwrites when explicit; auto-named files append ` (1)`, ` (2)`... to avoid overwriting) |
 | `tab` | integer | no | session's current tab | owned tab | for `fetch`: which tab |
 | `browser` | string | no | current or sole browser | browser alias from `status` | which browser when several are connected (`list`/`wait`/`cancel`) |
 
@@ -69,7 +69,7 @@ List, wait for, cancel Chrome downloads, or fetch a URL/target in the page conte
 | DL-U01 | unit | `list` with `filter` (substring and `/regex/`), `limit` (`0` and positive), and `browser` alias | exact filtered list, `total`, `lane: "dom"` |
 | DL-U02 | unit | `wait` ignores stale historical completed downloads, resolves on fresh/in-progress completion | stale historical entry ignored; returns `{ lane: "dom", download }` when active download finishes |
 | DL-U03 | unit | `wait` timeout and `cancel` action | `wait` timeout -> `TIMEOUT`; `cancel` calls `downloads.cancel` and returns `{ canceled: true, id }` |
-| DL-U04 | unit | `fetch` parameter validation, `Content-Disposition` UTF-8 filename, `safeFileName` reserved-name sanitization, non-overwriting `(1)`/`(2)` suffix, explicit `path` overwrite, and >25 MB size error | valid sanitized filenames, non-overwriting collision avoidance, clear error on oversized or non-2xx fetch |
+| DL-U04 | unit | `fetch` parameter validation, `Content-Disposition` UTF-8 filename, `safeFileName` reserved-name sanitization, non-overwriting `(1)`/`(2)` suffix, explicit `path` overwrite, and >25 MB size error, a relative `path` | valid sanitized filenames, non-overwriting collision avoidance, clear error on oversized or non-2xx fetch; a relative `path` is `INVALID_PARAMS` |
 
 ## Edge cases left out
 

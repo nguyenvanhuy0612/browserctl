@@ -14,6 +14,12 @@ export class PwError extends Error {
 /** Lanes an adopted case runs in. */
 export const LANES = /** @type {const} */ (["dom", "cdp"]);
 
+/**
+ * How many adopted cases of a lane run side by side in one browser: they spend their time waiting
+ * for pages, and each has its own session and tab (specs/README.md, Live suite).
+ */
+export const AT_ONCE = 6;
+
 /** @param {Function | string} fn @param {unknown[]} args */
 function call(fn, args) {
   if (typeof fn === "string") return `() => (${fn})`;

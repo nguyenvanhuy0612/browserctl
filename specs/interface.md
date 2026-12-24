@@ -145,11 +145,14 @@ Left out, and why:
   longer than 1,000 characters leaves the JSON and follows as a second text block as it is, so its
   quotes and line breaks are not escaped (escaped YAML/text costs tokens and reads worse).
   `take_screenshot` adds an image block.
-- **Unified MCP output cap (`src/mcp/output.js`):** unless the caller explicitly passed
-  `maxChars: 0` or `limit: 0`, MCP text output is capped to `RESPONSE_CAP` (`80,000` characters)
-  so a single call never exceeds client ~25K-token tool-result limits. Long text blocks are cut
-  at a newline boundary (`cap()`) with a hint explaining how to narrow the read or pass
-  `maxChars: 0`; log-style text uses `capTail()` to keep the newest lines. At most `MAX_IMAGES`
+- **Unified MCP output cap (`src/mcp/output.js`):** the MCP text output of a tool that has a
+  parameter to lift the cap is capped to `RESPONSE_CAP` (`80,000` characters), unless the caller
+  passed that parameter as `0`: `maxChars` for `snapshot`, `read` and `get`, `limit` for
+  `network_requests` and `downloads`. Every other tool is returned whole, so no result is cut
+  without a safe way to get it: `evaluate` output is unlimited (`tools/evaluate.md`), and reading a
+  cut `run` or `batch` result again would repeat its actions (each `snapshot`, `read` or `get` step
+  of a `batch` keeps that tool's own `maxChars`). Long text blocks are cut at a newline boundary
+  (`cap()`) with a hint naming the parameter. At most `MAX_IMAGES`
   (`3`) image blocks are returned per MCP response (extras are noted in text).
 - Server instructions (what the agent reads at connect): the loop in a few lines (`navigate` →
   `snapshot` → act with refs → read `outcome`), the target forms (`targets.md`), the common
@@ -175,13 +178,20 @@ non-semver treated as equal). If the client is strictly newer, it calls `POST /d
 (which waits for any in-flight call to complete), writes `$BROWSERCTL_HOME/daemon-<port>.starting.json`
 (`{version, pid, at}`, atomically via rename) so concurrent older clients wait up to 15 s instead
 of racing to respawn the old daemon, waits up to 10 s for the old daemon to exit, and starts the
-new daemon. An older client uses a newer running daemon without restarting it. `browserctl daemon
+new daemon. If the daemon does not accept the shutdown request and still runs (1.0.6 and older have
+no `/daemon/shutdown`), the client removes the starting file, starts nothing and sends no signal
+(other clients may have calls in flight). A 1.0.5 or 1.0.6 daemon it keeps using, writing one line
+to stderr that names both versions and `browserctl daemon stop`. An older daemon serves its API
+under `/v1`, which this client no longer calls, so the client fails at once with an error naming
+both versions and `browserctl daemon stop`. An older client uses a newer running daemon without restarting it. `browserctl daemon
 stop` also tries `POST /daemon/shutdown` before falling back to `SIGTERM`.
 
 ## CLI
 
 - `browserctl <tool> [--param value ...]`, flags generated from the registry (`--target e5`,
   `--fields '[...]'` as JSON). Output is the JSON result; `--pretty` indents it.
+- A relative `--path` is resolved against the CLI's working directory before the call, since the
+  daemon runs in another one and refuses relative paths.
 - `browserctl daemon start|stop|status`.
 - `browserctl extension path` copies the extension that ships with this install into
   `$BROWSERCTL_HOME/extension` (default `~/.browserctl/extension`), replacing what is there, and
@@ -282,5 +292,7 @@ agents use the tools (`architecture.md` reuse policy, and the probe runs).
 | API-E04 | live | MCP server started with `BROWSERCTL_CLOSE_TABS=1` opens a tab, then exits; a second one without it | the first tab is closed, the second stays open |
 | API-U13 | unit | `compareVersions`, `POST /daemon/shutdown` waiting for an in-flight call, newer client replacing an older daemon while an older client honors `daemon-<port>.starting.json` | older daemon finishes its in-flight call and exits, newer client spawns and connects; older client waits for the newer daemon instead of racing |
 | API-U14 | unit | `POST /daemon/shutdown` with `Origin: http://evil.example` or invalid `Host` | 403 `REQUEST_REFUSED`, daemon stays running |
-| API-U15 | unit | `cap` newline truncation, `capTail` tail truncation, and `toolContent` enforcing `RESPONSE_CAP` (80,000 chars) and `MAX_IMAGES` (3) unless `unlimited: true` | newline-aligned cut with hint; newest lines kept by `capTail`; oversized MCP block truncated by default and preserved when `unlimited: true`; at most 3 images kept |
+| API-U15 | unit | `cap` newline truncation, `capTail` tail truncation, and `toolContent` enforcing `RESPONSE_CAP` (80,000 chars) and `MAX_IMAGES` (3); oversized `evaluate`, `run`, `batch`, `storage` and `network_requests` results; the MCP server calling `snapshot` and `network_requests` with and without `maxChars: 0` / `limit: 0` | newline-aligned cut with hint; newest lines kept by `capTail`; the capped tools are exactly `snapshot`, `read`, `get`, `network_requests`, `downloads`, each accepting its parameter, cut with a hint naming it and whole when it is 0; `evaluate`, `run`, `batch` and `storage` are returned whole; at most 3 images kept |
 | API-U16 | unit | MCP `tools/list` with `BROWSERCTL_MCP_PROFILE=compact` vs default `"full"` | compact profile returns the 13 core tools including `help` and `batch` at substantially lower schema size |
+| API-U17 | unit | a 1.0.7 client finds a 1.0.6, 1.0.5 or 1.0.4 daemon that answers `POST /daemon/shutdown` with 404 | no daemon is started and no starting file is left; 1.0.6 and 1.0.5 are used, with one stderr line naming `browserctl daemon stop`; 1.0.4 is an error naming the same command, with no such line |
+| API-U18 | unit | CLI `take_screenshot --path shot.png` and `pdf --path=out/page.pdf` run from another folder | the daemon receives the absolute paths under that folder; an empty or already absolute `--path` arrives as given |

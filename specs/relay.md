@@ -57,9 +57,9 @@ last detach; a stopped service worker keeps its attachments; Cancel arrives as
 | RLY-U08 | unit | `Fetch` used by one relay on the tab's session and on a child frame's session | `Fetch.requestPaused` reaches that relay's client only, on both sessions |
 | RLY-U09 | unit | detach then command after `Network.emulateNetworkConditions` | re-attach replays `Network.emulateNetworkConditions` |
 | RLY-U10 | unit | CDP `ensureVisible`: tab initially hidden becomes visible after focus re-emulation; tab staying hidden past 500 ms | first call re-sends `Emulation.setFocusEmulationEnabled` and succeeds; permanently hidden tab fails with `TAB_HIDDEN` and a hint |
-| RLY-E01 | live | background tab trusted click, fill, screenshot | `isTrusted: true`, user's tab unchanged |
-| RLY-E02 | live | idle detach, `wake`, `evaluate` | works |
-| RLY-E03 | live | service worker stopped while a tab is attached | the extension reconnects; the daemon drops the old connection's attachments and the next `trusted` call attaches again and works |
+| RLY-E01 | live | background tab: click, type and fill_form with `lane: "cdp"`, screenshot | `isTrusted: true`, user's tab unchanged |
+| RLY-E02 | live | idle detach, then a `lane: "cdp"` click | attaches again and works |
+| RLY-E03 | live | service worker stopped while a tab is attached | the extension reconnects; the daemon drops the old connection's attachments and the next `lane: "cdp"` call attaches again and works |
 | RLY-E04 | live | stale attachment from a killed daemon | detached on reconnect |
-| RLY-E05 | live | trusted click on a canvas in a background tab that was never attached | the handler fires once |
-| RLY-E06 | live | `run` returning `page.evaluate(() => 1 + 1)` after a `trusted` call attached the tab | `2` |
+| RLY-E05 | live | `lane: "cdp"` click on a canvas in a background tab that was never attached, in a browser with a window (headless, this test also passes without the paint wait) | the handler fires once |
+| RLY-E06 | live | `run` returning `page.evaluate(() => 1 + 1)` after a `lane: "cdp"` call attached the tab | `2` |

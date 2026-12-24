@@ -349,7 +349,7 @@ test("API-U14 POST /daemon/shutdown refuses requests with Origin or invalid Host
 
 test("API-U15 output cap truncates on newlines, capTail keeps newest lines, and toolContent caps unless unlimited", async () => {
   const { cap, capTail, MAX_IMAGES, RESPONSE_CAP } = await import("../../src/mcp/output.js");
-  const { toolContent } = await import("../../src/mcp/content.js");
+  const { CAP_PARAMETERS, toolContent } = await import("../../src/mcp/content.js");
   assert.equal(RESPONSE_CAP, 80_000);
   assert.equal(MAX_IMAGES, 3);
 
@@ -371,6 +371,19 @@ test("API-U15 output cap truncates on newlines, capTail keeps newest lines, and 
   const unlimitedBlocks = /** @type {{text: string}[]} */ (toolContent("snapshot", { ok: true, url: "u", snapshot: huge }, { unlimited: true }));
   assert.equal(unlimitedBlocks[1].text, huge);
 
+  // A tool is cut only when it has a parameter that lifts the cap, and the hint names it. batch is
+  // whole: getting a cut result again would repeat its actions.
+  const long = "b".repeat(200_000);
+  const textOf = (/** @type {string} */ tool, /** @type {object} */ result) =>
+    /** @type {{text: string}[]} */ (toolContent(tool, { ok: true, ...result })).map((b) => b.text).join("");
+  for (const [tool, result] of /** @type {[string, object][]} */ ([["evaluate", { value: long }], ["run", { result: long }], ["batch", { results: [long] }], ["storage", { items: [long] }]])) {
+    assert.ok(textOf(tool, result).includes(long), `${tool} is returned whole`);
+  }
+  assert.match(textOf("network_requests", { requests: [long] }), /pass limit: 0$/);
+  assert.deepEqual(CAP_PARAMETERS, { snapshot: "maxChars", read: "maxChars", get: "maxChars", network_requests: "limit", downloads: "limit" });
+  const registry = new Registry(tools);
+  for (const [tool, parameter] of Object.entries(CAP_PARAMETERS)) assert.ok(parameter in registry.get(tool).inputSchema.properties, `${tool} accepts ${parameter}`);
+
   // Help returns its text in the second unescaped block
   const helpBlocks = /** @type {{text: string}[]} */ (toolContent("help", { ok: true, tool: null, text: "# tools\n- click" }));
   assert.equal(helpBlocks.length, 2);
@@ -385,6 +398,118 @@ test("API-U15 output cap truncates on newlines, capTail keeps newest lines, and 
     assert.ok(omitted.some((b) => b.type === "text" && b.text.includes("image(s) omitted")));
   } finally {
     fs.rmSync(tmpImg, { force: true });
+  }
+});
+
+test("API-U17 a daemon that refuses the shutdown request is never replaced: 1.0.5+ is used with a warning, older ones fail at once", async (t) => {
+  const http = await import("node:http");
+  const { daemonStartingPath, ensureDaemon } = await import("../../src/client.js");
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "bctl-u17-"));
+  let daemonVersion = "";
+  let shutdowns = 0;
+  // a daemon from before /daemon/shutdown
+  const server = http.createServer((req, res) => {
+    if (req.url === "/health") return void res.end(JSON.stringify({ ok: true, version: daemonVersion, protocol: 3 }));
+    shutdowns++;
+    res.writeHead(404).end();
+  });
+  const targetPort = await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(/** @type {net.AddressInfo} */ (server.address()).port)));
+  const warn = t.mock.method(console, "error", () => {});
+  let spawned = 0;
+  const connect = () => ensureDaemon({ clientVersion: "1.0.7", targetBase: `http://127.0.0.1:${targetPort}`, targetHome: tmpHome, targetPort, autoStart: "", spawn: () => spawned++ });
+  try {
+    for (daemonVersion of ["1.0.6", "1.0.5"]) await connect();
+    assert.equal(warn.mock.callCount(), 2);
+    assert.match(String(warn.mock.calls[0].arguments[0]), /1\.0\.6.*1\.0\.7.*browserctl daemon stop/);
+    daemonVersion = "1.0.4";
+    await assert.rejects(connect, /1\.0\.4.*cannot use it.*browserctl daemon stop/);
+    assert.equal(warn.mock.callCount(), 2, "an unusable daemon is not announced as used");
+    assert.equal(shutdowns, 3);
+    assert.equal(spawned, 0);
+    assert.equal(fs.existsSync(daemonStartingPath(tmpHome, targetPort)), false);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("API-U15 the MCP server cuts a long result and returns it whole for maxChars: 0 or limit: 0", async () => {
+  const http = await import("node:http");
+  const long = "c".repeat(100_000);
+  const server = http.createServer((req, res) => {
+    if (req.url === "/health") return void res.end(JSON.stringify({ ok: true, version: "test", protocol: 3 }));
+    res.end(JSON.stringify(req.url === "/tools/snapshot" ? { ok: true, snapshot: long } : { ok: true, requests: [long] }));
+  });
+  const fakePort = await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(/** @type {net.AddressInfo} */ (server.address()).port)));
+  const child = spawn(process.execPath, [path.join(root, "src/mcp/main.js")], { env: { ...env, BROWSERCTL_PORT: String(fakePort), BROWSERCTL_AUTO_START: "manual" }, stdio: ["pipe", "pipe", "inherit"] });
+  try {
+    let buffer = "";
+    /** @type {Map<number, (m: any) => void>} */
+    const waiting = new Map();
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      let i;
+      while ((i = buffer.indexOf("\n")) >= 0) {
+        const message = JSON.parse(buffer.slice(0, i));
+        buffer = buffer.slice(i + 1);
+        waiting.get(message.id)?.(message);
+      }
+    });
+    let id = 0;
+    /** @param {string} method @param {object} params @returns {Promise<any>} */
+    const rpc = (method, params) =>
+      new Promise((resolve) => {
+        waiting.set(++id, resolve);
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      });
+    await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+    const textOf = async (/** @type {string} */ name, /** @type {object} */ args) =>
+      (await rpc("tools/call", { name, arguments: args })).result.content.map((/** @type {any} */ b) => b.text).join("");
+    for (const [name, parameter] of [["snapshot", "maxChars"], ["network_requests", "limit"]]) {
+      assert.ok(!(await textOf(name, {})).includes(long), `${name} is cut by default`);
+      assert.ok((await textOf(name, { [parameter]: 0 })).includes(long), `${name} is whole with ${parameter}: 0`);
+    }
+    child.stdin.end();
+    await new Promise((r) => child.once("exit", r));
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test("API-U18 CLI resolves a relative --path against the caller's folder", async () => {
+  const http = await import("node:http");
+  const caller = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bctl-u18-")));
+  /** @type {Record<string, any>} */
+  const received = {};
+  const server = http.createServer((req, res) => {
+    if (req.url === "/health") return void res.end(JSON.stringify({ ok: true, version: "test", protocol: 3 }));
+    if (req.url === "/tools") return void res.end(JSON.stringify({ ok: true, tools: new Registry(tools).list() }));
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      received[String(req.url)] = JSON.parse(body);
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  const fakePort = await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(/** @type {net.AddressInfo} */ (server.address()).port)));
+  const from = { cwd: caller, env: { ...env, BROWSERCTL_PORT: String(fakePort), BROWSERCTL_AUTO_START: "manual" } };
+  try {
+    await run(process.execPath, [path.join(root, "src/cli/main.js"), "take_screenshot", "--path", "shot.png"], from);
+    await run(process.execPath, [path.join(root, "src/cli/main.js"), "pdf", "--path=out/page.pdf"], from);
+    assert.equal(received["/tools/take_screenshot"].path, path.join(caller, "shot.png"));
+    assert.equal(received["/tools/pdf"].path, path.join(caller, "out", "page.pdf"));
+    // only a relative path is rewritten: an empty one is for the daemon to refuse
+    for (const value of ["", `${caller}/dir/`]) {
+      await run(process.execPath, [path.join(root, "src/cli/main.js"), "pdf", `--path=${value}`], from);
+      assert.equal(received["/tools/pdf"].path, value);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(caller, { recursive: true, force: true });
   }
 });
 

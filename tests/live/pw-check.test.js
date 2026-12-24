@@ -2,9 +2,9 @@
 // Playwright's check cases adopted by ID (specs/tools/fill_form.md): fill_form with a boolean value,
 // in the DOM lane and with lane: "cdp". Source: page-check.spec.ts in Playwright's tests/page.
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { startHarness } from "./harness.js";
-import { LANES, failsWith, pwPage } from "./pw.js";
+import { AT_ONCE, LANES, failsWith, pwPage } from "./pw.js";
 
 /** @type {import("./harness.js").Harness} */
 let h;
@@ -14,8 +14,6 @@ before(async () => {
 after(async () => {
   await h?.close();
 });
-// each test opens its own tabs: close them so a long file does not pile tabs up
-afterEach(() => h.closeTabs());
 
 /** @param {"dom" | "cdp"} lane */
 const open = (lane) => pwPage(h, h.newSession(), lane);
@@ -23,7 +21,10 @@ const open = (lane) => pwPage(h, h.newSession(), lane);
 const ARIA_CHECKABLE = ["checkbox", "menuitemcheckbox", "option", "radio", "switch", "menuitemradio", "treeitem"];
 
 for (const lane of LANES) {
-  describe(`check, ${lane} lane`, () => {
+  describe(`check, ${lane} lane`, { concurrency: AT_ONCE }, () => {
+    // the tests run side by side, each in its own tab: close them when all have ended
+    after(() => h.closeTabs());
+
     test(`CH-001 / CH-002 (${lane}) should check the box, and leave a checked box checked`, async () => {
       const page = open(lane);
       await page.setContent(`<input id='checkbox' type='checkbox'></input>`);

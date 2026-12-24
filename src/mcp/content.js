@@ -5,6 +5,12 @@
 import fs from "node:fs";
 import { cap, MAX_IMAGES, RESPONSE_CAP } from "./output.js";
 
+/**
+ * The parameter that lifts the response cap, for each tool that has one. Other tools are returned
+ * whole, so no result is cut without a way to get it (specs/interface.md).
+ */
+export const CAP_PARAMETERS = /** @type {Record<string, string>} */ ({ snapshot: "maxChars", read: "maxChars", get: "maxChars", network_requests: "limit", downloads: "limit" });
+
 /** The result field that holds a tool's long text. */
 const TEXT_FIELD = /** @type {Record<string, string>} */ ({ snapshot: "snapshot", read: "text", help: "text" });
 
@@ -70,7 +76,8 @@ export function toolContent(tool, result, options = {}) {
     filtered.push({ type: "text", text: `(${droppedImages} additional image(s) omitted; at most ${maxImages} per MCP response)` });
   }
 
-  if (unlimited) return filtered;
+  const parameter = CAP_PARAMETERS[tool];
+  if (unlimited || !parameter) return filtered;
 
   // Enforce unified RESPONSE_CAP across text blocks, preserving metadata block first.
   const totalChars = filtered.reduce((sum, b) => sum + (b.type === "text" ? b.text.length : 0), 0);
@@ -85,7 +92,7 @@ export function toolContent(tool, result, options = {}) {
       remaining -= b.text.length;
       return b;
     }
-    const text = cap(b.text, Math.max(200, remaining), `response capped at ${limit} chars; narrow the target or pass maxChars: 0`);
+    const text = cap(b.text, Math.max(200, remaining), `response capped at ${limit} chars; narrow the request or pass ${parameter}: 0`);
     remaining = Math.max(0, remaining - text.length);
     return { type: /** @type {const} */ ("text"), text };
   });

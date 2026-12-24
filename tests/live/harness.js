@@ -1,6 +1,6 @@
 // @ts-check
-// Live test harness: the daemon in-process on a free port, Chrome for Testing with a copy of the
-// extension pointed at that port (so the owner's real Chrome is never reached), fixture pages
+// Live test harness: the daemon in-process on a free port, headless Chrome for Testing with a copy
+// of the extension pointed at that port (so the owner's real Chrome is never reached), fixture pages
 // over HTTP, and a CDP side channel to chrome://extensions to switch "Allow User Scripts" on and to
 // read the extension's Errors page.
 import { spawn } from "node:child_process";
@@ -155,7 +155,11 @@ function cdpClient(input, output) {
   };
 }
 
-export async function startHarness({ userScripts = true } = {}) {
+/**
+ * @param {{userScripts?: boolean, headed?: boolean}} [options] headed: a visible window, for the
+ * tests in headed/ (specs/README.md, Live suite)
+ */
+export async function startHarness({ userScripts = true, headed = false } = {}) {
   const executable = process.env.BROWSERCTL_TEST_BROWSER || chromium.executablePath();
   if (!fs.existsSync(executable)) throw new Error("Chrome for Testing not found. Set BROWSERCTL_TEST_BROWSER to an installed Chrome for Testing executable.");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bctl-live-"));
@@ -185,9 +189,12 @@ export async function startHarness({ userScripts = true } = {}) {
     signin: { allowed: false, allowed_on_next_startup: false },
     download: { default_directory: downloads, prompt_for_download: false },
   }));
+  // headless unless a test needs a window or the developer wants to watch; the device pixel ratio
+  // is forced so that screenshot scaling is exercised headless too
+  const display = headed || process.env.BROWSERCTL_TEST_HEADED === "1" ? [] : ["--headless=new", "--force-device-scale-factor=2"];
   const proc = spawn(
     executable,
-    [`--user-data-dir=${profile}`, "--disable-sync", "--disable-background-networking", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-extension-debugging", "--remote-debugging-pipe", "--window-size=1200,900", "about:blank"],
+    [`--user-data-dir=${profile}`, "--disable-sync", "--disable-background-networking", "--no-first-run", "--no-default-browser-check", "--enable-unsafe-extension-debugging", "--remote-debugging-pipe", "--window-size=1200,900", ...display, "about:blank"],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   );
   const side = cdpClient(/** @type {import("node:stream").Writable} */ (proc.stdio[3]), /** @type {import("node:stream").Readable} */ (proc.stdio[4]));
@@ -294,6 +301,15 @@ export async function startHarness({ userScripts = true } = {}) {
     /** @param {string} session */
     async endSession(session) {
       return (await fetch(`http://127.0.0.1:${port}/sessions/${encodeURIComponent(session)}`, { method: "DELETE" })).json();
+    },
+    /**
+     * Waits for the daemon's idle detach (3 s in the harness), at most 4.5 s; returns the tabs
+     * still attached.
+     */
+    async untilDetached() {
+      const attached = () => /** @type {CdpLane} */ (daemon.cdp).attachmentsOf(daemon.browsers.connected()[0].instanceId);
+      for (let i = 0; i < 45 && attached().length; i++) await sleep(100);
+      return attached();
     },
     /** The browser's active tab in its window (the user's view). */
     async activeTab() {

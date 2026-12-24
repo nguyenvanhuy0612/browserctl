@@ -2,9 +2,9 @@
 // Playwright's selectOption cases adopted by ID (specs/tools/fill_form.md): fill_form with an
 // option value or label, in the DOM lane and with lane: "cdp". Source: page-select-option.spec.ts.
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { sleep, startHarness } from "./harness.js";
-import { LANES, failsWith, pwPage } from "./pw.js";
+import { AT_ONCE, LANES, failsWith, pwPage } from "./pw.js";
 
 /** @type {import("./harness.js").Harness} */
 let h;
@@ -14,8 +14,6 @@ before(async () => {
 after(async () => {
   await h?.close();
 });
-// each test opens its own tabs: close them so a long file does not pile tabs up
-afterEach(() => h.closeTabs());
 
 const SELECT = () => `${h.base}/pw/input/select.html`;
 /** Playwright's giveItAChanceToResolve. */
@@ -39,7 +37,10 @@ const selectValue = (page) => page.$eval("select", (/** @type {HTMLSelectElement
 const hydrating = (body, hydrate) => `${body}<script>function hydrate() { ${hydrate} }</script>`;
 
 for (const lane of LANES) {
-  describe(`select, ${lane} lane`, () => {
+  describe(`select, ${lane} lane`, { concurrency: AT_ONCE }, () => {
+    // the tests run side by side, each in its own tab: close them when all have ended
+    after(() => h.closeTabs());
+
     test(`SO-001 / SO-002 (${lane}) should select a single option by value`, async () => {
       const page = open(lane);
       await page.goto(SELECT());

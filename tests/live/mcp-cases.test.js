@@ -108,14 +108,14 @@ for (const lane of LANES) {
 }
 
 describe("type", () => {
-  test("TYPE-E06 submit sends Enter with the value; slowly sends one keydown per character; no submit sends none", async () => {
+  test("TYPE-E02 / TYPE-E06 submit sends Enter with the value; slowly sends one keydown per character; no submit sends none", async () => {
     const page = open();
     await page.setContent(`<input type="text"><script>window.__log = []; document.querySelector('input').addEventListener('keydown', (e) => window.__log.push(e.key + ':' + e.target.value));</script>`);
     const input = await refOf(page, "textbox");
     assert.equal((await h.ok("type", { target: input, text: "Hi!", submit: true }, page.session)).value, "Hi!");
     assert.deepEqual(await page.evaluate("window.__log"), ["Enter:Hi!"]);
     await page.evaluate("window.__log = []");
-    await h.ok("type", { target: input, text: "Hi!", slowly: true }, page.session);
+    assert.equal((await h.ok("type", { target: input, text: "Hi!", slowly: true }, page.session)).value, "Hi!");
     assert.deepEqual(await page.evaluate("window.__log"), ["H:", "i:H", "!:Hi"]);
     await page.evaluate("window.__log = []");
     assert.equal((await h.ok("type", { target: input, text: "Bye" }, page.session)).value, "Bye");

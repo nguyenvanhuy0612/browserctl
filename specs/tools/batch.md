@@ -31,7 +31,7 @@ escapes like `\n`, `\d`, `\u00a0` are not corrupted).
      single token even with spaces inside.
    - Supported line shorthands map directly to registered tools: `navigate`/`goto <url>`,
      `click <target>`, `hover <target>`, `drag <source> <target>`, `type <target> "<text>"`,
-     `press_key`/`press <key> [<target>]`, `scroll <to|target>`, `wait_for`/`wait <ms|text>`,
+     `press_key`/`press <key> [<target>]`, `scroll <to|target>`, `wait_for`/`wait <seconds|text>`,
      `snapshot`, `read`, `get <what> <target>`, `evaluate`/`eval "<fn>"`, `pdf [<path>]`, or any
      `<tool> <json-object>`.
 3. Execute steps sequentially under the calling session (injecting top-level `tab` when the step's

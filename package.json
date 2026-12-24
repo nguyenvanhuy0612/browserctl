@@ -45,7 +45,8 @@
     "build": "node scripts/build-extension.js",
     "prepack": "npm run build",
     "test": "node --test tests/unit/*.test.js",
-    "test:live": "node --test --test-concurrency=1 tests/live/*.test.js",
+    "test:live": "node scripts/test-live.js",
+    "test:live:headed": "node --test --test-concurrency=1 --test-reporter=spec tests/live/headed/*.test.js",
     "lint": "biome lint --error-on-warnings",
     "typecheck": "tsc -p jsconfig.json",
     "check:deprecations": "node scripts/check-deprecations.js",
@@ -57,7 +58,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "ajv": "8.20.0",
     "playwright-core": "1.65.0",
-    "ws": "8.22.0"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

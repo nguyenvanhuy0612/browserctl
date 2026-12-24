@@ -5,7 +5,7 @@
 Reliability, user control, and agent ergonomics release. After updating:
 
 1. Refresh the unpacked extension copy (`browserctl extension path`), then click **Reload** on `browserctl` in `chrome://extensions` to pick up the popup **Stop / Resume** control and DOM-lane `downloads({action: "fetch"})`. The wire protocol is unchanged (3).
-2. Restart the daemon once if upgrading from 1.0.6 (`browserctl daemon stop && browserctl daemon start`); from 1.0.7 onward, newer clients replace older daemons automatically.
+2. Stop the daemon once if upgrading from 1.0.6 or earlier (`browserctl daemon stop`). Until then a 1.0.7 client keeps using a 1.0.5 or 1.0.6 daemon, without the new tools, and prints a warning; with a daemon of 1.0.4 or earlier it fails and names that command. From 1.0.7 onward, newer clients replace older daemons automatically.
 
 - **Automatic daemon upgrade handoff (`POST /daemon/shutdown`):** `GET /health` now includes `pid`; `POST /daemon/shutdown` waits for in-flight calls (up to 60 s) before exiting cleanly and is protected by the same `Host` and no-`Origin` checks (Invariant 8). When a newer `browserctl` client connects to an older running daemon, it triggers graceful replacement and coordinates via `daemon-<port>.starting.json` so concurrent older clients wait instead of racing. `browserctl daemon stop` tries graceful shutdown before falling back to `SIGTERM`.
 - **Extension popup Stop / Resume kill switch:** Added a persistent **Control** (`Active` / `Paused`) row and **Stop / Resume** toggle in the extension popup (`bctl.paused` in `chrome.storage.local`). Clicking **Stop** immediately detaches all active `chrome.debugger` attachments (`reason: "paused"`), emits `browser.paused`, and refuses DOM and CDP tool calls with `PAUSED` until the user clicks **Resume** (`status` reports `browsers[].paused`).
@@ -17,8 +17,10 @@ Reliability, user control, and agent ergonomics release. After updating:
   - `drag`: drags `source` onto `target` with real mouse input in the CDP lane (supports pointer boards and HTML5 drag-and-drop).
   - `batch`: executes multi-step `steps` JSON arrays or compact newline-separated `commands` in a single round trip, stopping on the first failure and preserving JavaScript backslashes verbatim inside `eval` / `evaluate` arguments.
   - `downloads({action: "fetch"})`: fetches a URL or link/image/media `target` directly inside the target frame's context (inheriting cookies and CORS) in the DOM lane without attaching the debugger, streaming up to 25 MB with UTF-8 `Content-Disposition` filename decoding and collision-safe saving.
-- **Unified MCP output caps and compact profile:** `src/mcp/output.js` enforces `RESPONSE_CAP` (`80,000` chars) with newline-aligned `cap()` / `capTail()` truncation and `MAX_IMAGES` (`3`) on MCP responses unless `maxChars: 0` or `limit: 0` is explicitly passed. `BROWSERCTL_MCP_PROFILE=compact` exposes the 13 core tools (including `help` and `batch`) for lower per-turn schema overhead.
+- **Unified MCP output caps and compact profile:** `src/mcp/output.js` enforces `RESPONSE_CAP` (`80,000` chars) with newline-aligned `cap()` truncation on the MCP responses of tools that can lift it (`snapshot`, `read` and `get` with `maxChars: 0`; `network_requests` and `downloads` with `limit: 0`), and `MAX_IMAGES` (`3`) images per response. `evaluate`, `run`, `batch` and the other tools are returned whole. `BROWSERCTL_MCP_PROFILE=compact` exposes the 13 core tools (including `help` and `batch`) for lower per-turn schema overhead.
 - **Hard-task eval harness (`tests/eval/`):** Added 9 server-verified hard web fixtures (`form`, `signup`, `iframe`, `shadow`, `spa`, `autocomplete`, `drag`, `dialog`, `newtab`) with a zero-key `--scripted` baseline runner and built-in LLM runner (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`).
+- **Dependency:** the daemon's `ws` is now 8.23.4, which fixes [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
+- **File paths:** `pdf` and `downloads` `fetch` take absolute paths only, like `take_screenshot`; the CLI resolves a relative `--path` against your current folder.
 
 ## 1.0.6
 

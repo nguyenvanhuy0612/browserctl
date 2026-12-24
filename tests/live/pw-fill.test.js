@@ -2,9 +2,9 @@
 // Playwright's fill cases adopted by ID (specs/tools/type.md): `type`, in the DOM lane and with
 // lane: "cdp". Sources: page-fill.spec.ts and page-keyboard.spec.ts in Playwright's tests/page.
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { sleep, startHarness } from "./harness.js";
-import { LANES, failsWith, pwPage } from "./pw.js";
+import { AT_ONCE, LANES, failsWith, pwPage } from "./pw.js";
 
 /** @type {import("./harness.js").Harness} */
 let h;
@@ -14,8 +14,6 @@ before(async () => {
 after(async () => {
   await h?.close();
 });
-// each test opens its own tabs: close them so a long file does not pile tabs up
-afterEach(() => h.closeTabs());
 
 const PREFIX = () => `${h.base}/pw`;
 /** Playwright's giveItAChanceToFill. */
@@ -28,7 +26,10 @@ const valueOf = (page, selector) => page.$eval(selector, (/** @type {HTMLInputEl
 const COMPOSED_TYPES = { color: "#aaaaaa", date: "2020-03-02", time: "13:15", "datetime-local": "2020-03-02T13:15:30", month: "2020-03", range: "42", week: "2020-W50" };
 
 for (const lane of LANES) {
-  describe(`fill, ${lane} lane`, () => {
+  describe(`fill, ${lane} lane`, { concurrency: AT_ONCE }, () => {
+    // the tests run side by side, each in its own tab: close them when all have ended
+    after(() => h.closeTabs());
+
     test(`FI-001 / FI-002 (${lane}) should fill a textarea and an input`, async () => {
       const page = open(lane);
       await page.goto(`${PREFIX()}/input/textarea.html`);

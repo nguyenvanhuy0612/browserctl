@@ -5,7 +5,7 @@
 // page-aria-snapshot-ai.spec.ts in Playwright's tests/page.
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, test } from "node:test";
-import { refIn, sleep, startHarness } from "./harness.js";
+import { refIn, startHarness } from "./harness.js";
 import { pwPage } from "./pw.js";
 
 /** @type {import("./harness.js").Harness} */
@@ -174,18 +174,6 @@ describe("ai snapshot", () => {
     const snap = await snapshot(page);
     assert.match(snap, /button "Visible" \[ref=e\d+\]/);
     assert.doesNotMatch(snap, /"Hidden"/);
-  });
-
-  test("AR-077 the focused element is marked active in a focused tab", async (t) => {
-    const page = open();
-    await page.setContent(`<button id="btn1">Button 1</button><button id="btn2" autofocus>Button 2</button>`);
-    // [active] needs a focused document, as in Playwright's runs: show the tab
-    const { current } = await h.ok("tabs", { action: "list" }, page.session);
-    await h.ok("tabs", { action: "select", tab: current, focus: true }, page.session);
-    let focused = false;
-    for (let i = 0; i < 50 && !focused; i++) focused = (await page.evaluate("document.hasFocus() && document.activeElement?.id === 'btn2'")) || (await sleep(100), false);
-    if (!focused) return t.skip("the browser window never got OS focus (another app is in front, or the screen is locked)");
-    assert.match(line(await snapshot(page), '"Button 2"'), /\[active\]/);
   });
 
   test("AR-090 depth cuts the tree", async () => {

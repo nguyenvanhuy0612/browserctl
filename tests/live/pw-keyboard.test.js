@@ -2,9 +2,9 @@
 // Playwright's keyboard cases adopted by ID (specs/tools/press_key.md), through press_key and
 // type with slowly, in the DOM lane and with lane: "cdp". Source: page-keyboard.spec.ts.
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { refIn, sleep, startHarness } from "./harness.js";
-import { LANES, failsWith, pwPage } from "./pw.js";
+import { AT_ONCE, LANES, failsWith, pwPage } from "./pw.js";
 
 /** @type {import("./harness.js").Harness} */
 let h;
@@ -14,8 +14,6 @@ before(async () => {
 after(async () => {
   await h?.close();
 });
-// each test opens its own tabs: close them so a long file does not pile tabs up
-afterEach(() => h.closeTabs());
 
 const PREFIX = () => `${h.base}/pw`;
 /** @param {"dom" | "cdp"} lane */
@@ -26,7 +24,10 @@ const getResult = (page) => page.evaluate("getResult()");
 const typeSlowly = (page, selector, text) => h.ok("type", { target: selector, text, slowly: true, lane: page.lane }, page.session);
 
 for (const lane of LANES) {
-  describe(`keyboard, ${lane} lane`, () => {
+  describe(`keyboard, ${lane} lane`, { concurrency: AT_ONCE }, () => {
+    // the tests run side by side, each in its own tab: close them when all have ended
+    after(() => h.closeTabs());
+
     test(`KB-003 (${lane}) should send a character with press, and not when keydown is cancelled`, async () => {
       const page = open(lane);
       await page.goto(`${PREFIX()}/input/textarea.html`);

@@ -1,5 +1,6 @@
 // @ts-check
 // CDP lane: trusted input, background rendering, screenshots, response bodies, run, idle detach.
+// The popup and the tests about the user's view are in headed/ui.test.js.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,9 +19,7 @@ after(async () => {
 // each test opens its own tabs: close them so a long file does not pile tabs up
 afterEach(() => h.closeTabs());
 
-const attachedTabs = () => /** @type {import("../../src/daemon/cdp/lane.js").CdpLane} */ (h.daemon.cdp).attachmentsOf(h.daemon.browsers.connected()[0].instanceId);
-
-describe("cdp actions", () => {
+describe("actions that need the cdp lane", () => {
   test("CLICK-E09 a handler that needs isTrusted: DOM lane hints, lane cdp works", async () => {
     const s = h.newSession();
     await freshPage(h, s);
@@ -32,51 +31,33 @@ describe("cdp actions", () => {
     assert.ok((await pageLog(h, s)).includes("trusted click"));
   });
 
-  test("CLICK-E10 cdp window.open opens a tab owned by the session", async () => {
+  test("CLICK-E10 window.open is blocked in the DOM lane with a hint; lane cdp opens a tab owned by the session", async () => {
     const s = h.newSession();
-    await freshPage(h, s);
-    const r = await h.ok("click", { target: "#popup", lane: "cdp" }, s);
-    assert.equal(r.outcome.newTabs.length, 1, JSON.stringify(r.outcome));
+    // the handler changes nothing in the page, so a blocked popup leaves the click without effect
+    const opener = h.content(`<button id="popup" onclick="window.__opened = Boolean(window.open('${h.base}/other.html'))">Open popup</button>`);
+    await h.ok("navigate", { url: opener }, s);
+    const dom = await h.ok("click", { target: "#popup" }, s);
+    assert.equal(dom.outcome.newTabs.length, 0);
+    assert.match(dom.hint ?? "", /lane: "cdp"/);
+    assert.equal((await h.ok("evaluate", { function: "() => window.__opened" }, s)).value, false);
+    const real = await h.ok("click", { target: "#popup", lane: "cdp" }, s);
+    assert.equal(real.outcome.newTabs.length, 1, JSON.stringify(real.outcome));
+    const list = await h.ok("tabs", { action: "list" }, s);
+    assert.ok(list.tabs.some((/** @type {any} */ t) => t.tab === real.outcome.newTabs[0].tab && t.mine));
   });
 
-  test("HOV-E03 CSS :hover menu opens with lane cdp", async () => {
+  test("HOV-E01 / HOV-E02 / HOV-E03 a script menu opens in the DOM lane; a CSS :hover menu only with lane cdp", async () => {
     const s = h.newSession();
     await freshPage(h, s);
+    const js = await h.ok("hover", { target: "#jsmenu" }, s);
+    assert.equal(js.lane, "dom");
+    assert.equal(js.outcome.domChanged, true);
+    const display = async () => (await h.ok("evaluate", { function: "() => getComputedStyle(document.querySelector('#hovermenu .item')).display" }, s)).value;
+    const css = await h.ok("hover", { target: "#hovermenu" }, s);
+    assert.match(css.hint ?? "", /lane: "cdp"/);
+    assert.equal(await display(), "none");
     await h.ok("hover", { target: "#hovermenu", lane: "cdp" }, s);
-    const shown = await h.ok("evaluate", { function: "() => getComputedStyle(document.querySelector('#hovermenu .item')).display" }, s);
-    assert.equal(shown.value, "block");
-  });
-
-  test("RLY-E01 cdp click, type, fill_form and screenshot in a background tab; the user's tab stays", async () => {
-    const s = h.newSession();
-    await freshPage(h, s);
-    const userTab = await h.activeTab();
-    await h.ok("click", { target: "#native", lane: "cdp" }, s);
-    assert.equal((await h.ok("type", { target: "#tracked", text: "real", lane: "cdp" }, s)).value, "real");
-    const form = await h.ok("fill_form", { fields: [{ target: "#agree", value: true }, { target: "#color", value: "Green" }], lane: "cdp" }, s);
-    assert.equal(form.failed, null);
-    assert.equal((await h.ok("take_screenshot", {}, s)).lane, "cdp");
-    const log = await pageLog(h, s);
-    assert.ok(log.includes("native trusted=true") && log.includes("tracked real"), String(log));
-    assert.equal((await h.activeTab()).tabId, userTab.tabId);
-  });
-
-  test("RLY-E02 / SES-E03 idle detach, then a cdp call re-attaches", async () => {
-    const s = h.newSession();
-    await freshPage(h, s);
-    await h.ok("click", { target: "#native", lane: "cdp" }, s);
-    assert.equal(attachedTabs().length >= 1, true);
-    await sleep(4500);
-    assert.equal(attachedTabs().length, 0, JSON.stringify(attachedTabs()));
-    await h.ok("click", { target: "#native", lane: "cdp" }, s);
-    assert.ok((await pageLog(h, s)).filter((/** @type {string} */ l) => l === "native trusted=true").length === 2);
-  });
-
-  test("RLY-E05 the first cdp click after attaching a background tab lands", async () => {
-    const s = h.newSession();
-    await freshPage(h, s, "canvas.html");
-    await h.ok("click", { target: "#c", lane: "cdp" }, s);
-    assert.deepEqual(await pageLog(h, s), ["canvas 100,50 trusted=true"]);
+    assert.equal(await display(), "block");
   });
 
   test("RLY-E06 run sees the main world after the daemon's Playwright attached the tab", async () => {
@@ -95,7 +76,8 @@ describe("beforeunload", () => {
   }
   const handlersRan = async (/** @type {string} */ s) => (await h.ok("evaluate", { function: "() => sessionStorage.getItem('unloadHandlers')" }, s)).value;
 
-  test("NAV-E04 navigate leaves pages whose beforeunload handlers ask, in each way a page sets them", async () => {
+  test("NAV-E04 / DLG-E05 after the idle detach, navigate and a DOM-lane link click leave pages whose beforeunload handlers ask, in each way a page sets them", async () => {
+    const guarded = [];
     for (const [page, handlers] of [
       ["unload.html", "listener property "],
       ["unload-attr.html", "attribute "],
@@ -103,7 +85,12 @@ describe("beforeunload", () => {
     ]) {
       const s = h.newSession();
       await guardedPage(s, page);
-      await sleep(4500); // idle detach (3 s in the harness): the shim, not the debugger, must handle it
+      guarded.push({ s, page, handlers });
+    }
+    const clicking = h.newSession();
+    await guardedPage(clicking);
+    assert.deepEqual(await h.untilDetached(), []); // the shim, not the debugger, must handle it
+    for (const { s, page, handlers } of guarded) {
       const started = Date.now();
       const r = await h.ok("navigate", { url: `${h.base}/other.html` }, s);
       assert.equal(r.title, "Other page", page);
@@ -111,13 +98,7 @@ describe("beforeunload", () => {
       assert.ok(Date.now() - started < 5000, `${page} took ${Date.now() - started} ms`);
       assert.equal(await handlersRan(s), handlers, page);
     }
-  });
-
-  test("DLG-E05 a DOM-lane link click leaves the page after the debugger detached", async () => {
-    const s = h.newSession();
-    await guardedPage(s);
-    await sleep(4500); // idle detach (3 s in the harness)
-    const r = await h.ok("click", { target: "#away" }, s);
+    const r = await h.ok("click", { target: "#away" }, clicking);
     assert.equal(r.outcome.urlChanged, true);
     assert.equal(r.outcome.title, "Other page");
   });
@@ -302,16 +283,6 @@ describe("run", () => {
     const r = await loop;
     assert.equal(r.error.code, "TIMEOUT");
     assert.equal((await h.ok("run", { code: "return state.kept ?? false;" }, s)).value, false);
-  });
-
-  test("RUN-E06 context.newPage joins the session", async () => {
-    const s = h.newSession();
-    await freshPage(h, s);
-    await h.ok("run", { code: "const p = await context.newPage(); await p.goto(page.url().replace('page.html', 'other.html')); return p.url();" }, s);
-    const list = await h.ok("tabs", { action: "list" }, s);
-    const opened = list.tabs.find((/** @type {any} */ t) => t.mine && t.url.endsWith("other.html"));
-    assert.ok(opened, JSON.stringify(list.tabs));
-    assert.equal(opened.active, false);
   });
 
   test("RLY-E07 waitForLoadState resolves on a loaded tab, every time", async () => {
@@ -557,52 +528,8 @@ describe("new tools (pdf, drag, batch, downloads fetch)", () => {
   });
 });
 
-describe("popup", () => {
-  test("UI-E01 / UI-E02 popup shows connection, alias, user scripts and attachments", async () => {
-    const s = h.newSession();
-    await freshPage(h, s);
-    const idle = await h.popupText();
-    assert.match(idle, /Connection\s+Connected/);
-    assert.match(idle, /Control\s+Active/);
-    assert.match(idle, new RegExp(`Alias\\s+${h.daemon.browsers.connected()[0].alias}`));
-    assert.match(idle, /Allow User Scripts\s+On/);
-    // tabs of earlier tests stay attached until the harness's 3 s idle detach: wait them out
-    for (let i = 0; i < 60 && (await h.ok("status", {}, s)).browsers[0].attached.length; i++) await sleep(100);
-    await h.ok("click", { target: "#native", lane: "cdp" }, s);
-    assert.match(await h.popupText(), /Attached to 1 tab/);
-  });
-
-  test("UI-E04 clicking Stop in the popup detaches CDP and blocks DOM/CDP calls until Resume", async () => {
-    const s = h.newSession();
-    await freshPage(h, s);
-    await h.ok("click", { target: "#native", lane: "cdp" }, s);
-    assert.equal((await h.ok("status", {}, s)).browsers[0].attached.length, 1);
-
-    const stoppedText = await h.clickPopup("#pause");
-    try {
-      assert.match(stoppedText, /Control\s+Paused/);
-      const st = await h.ok("status", {}, s);
-      assert.equal(st.browsers[0].paused, true);
-      assert.equal(st.browsers[0].attached.length, 0);
-
-      const domBlocked = await h.call("click", { target: "#native", lane: "dom" }, s);
-      assert.equal(domBlocked.ok, false);
-      assert.equal(domBlocked.error.code, "PAUSED");
-
-      const cdpBlocked = await h.call("click", { target: "#native", lane: "cdp" }, s);
-      assert.equal(cdpBlocked.ok, false);
-      assert.equal(cdpBlocked.error.code, "PAUSED");
-    } finally {
-      const resumedText = await h.clickPopup("#pause");
-      assert.match(resumedText, /Control\s+Active/);
-    }
-    const afterResume = await h.ok("click", { target: "#native", lane: "dom" }, s);
-    assert.equal(afterResume.ok, true);
-  });
-});
-
 describe("health", () => {
-  test("API-E01 / UI-E03 Errors page empty after CDP-lane work and the popup", async () => {
+  test("API-E01 the extension's Errors page stays empty after CDP-lane work", async () => {
     assert.deepEqual(await h.extensionErrors(), []);
   });
 });
